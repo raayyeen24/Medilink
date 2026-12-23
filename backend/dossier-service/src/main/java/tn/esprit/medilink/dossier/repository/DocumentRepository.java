@@ -7,4 +7,5 @@ import java.util.List;
 
 public interface DocumentRepository extends MongoRepository<DocumentMedical, String> {
     List<DocumentMedical> findByPatientId(Long patientId);
+    List<DocumentMedical> findByFichier(String fichier);
 }

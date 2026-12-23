@@ -21,5 +21,5 @@ public class DocumentMedical {
     private String titre;
     private Long auteurId;
     private LocalDate date;
-    private String fichier;   // nom ou URL du fichier
+    private String fichier;   // ID du fichier stocké dans GridFS
 }
