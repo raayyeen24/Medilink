@@ -3,3 +3,8 @@ server:
 spring:
   application:
     name: dossier-service
+  mongodb:            # Spring Boot 4
+    uri: mongodb://localhost:27017/dossiers_db
+  data:
+    mongodb:          # Spring Boot 3
+      uri: mongodb://localhost:27017/dossiers_db
