@@ -3,3 +3,47 @@ server:
 spring:
   application:
     name: gateway
+  cloud:
+    gateway:
+      server:
+        webflux:
+          default-filters:
+            - DedupeResponseHeader=Access-Control-Allow-Origin Access-Control-Allow-Credentials Access-Control-Allow-Methods Access-Control-Allow-Headers Vary, RETAIN_FIRST
+          globalcors:
+            add-to-simple-url-handler-mapping: true
+            cors-configurations:
+              '[/**]':
+                allowedOrigins:
+                  - "http://localhost:4200"
+                  - "http://127.0.0.1:4200"
+                allowedMethods:
+                  - GET
+                  - POST
+                  - PUT
+                  - PATCH
+                  - DELETE
+                  - OPTIONS
+                allowedHeaders: "*"
+                allowCredentials: true
+                maxAge: 3600
+          routes:
+            - id: identite
+              uri: ${IDENTITE_SERVICE_URL:http://localhost:8081}
+              predicates:
+                - Path=/api/auth/**,/api/users/**,/api/utilisateurs/**
+            - id: rendezvous
+              uri: ${RENDEZVOUS_SERVICE_URL:http://localhost:8082}
+              predicates:
+                - Path=/api/rendezvous/**,/api/praticiens/**,/api/disponibilites/**,/api/notifications/**,/api/consultations/**
+            - id: facturation
+              uri: ${FACTURATION_SERVICE_URL:http://localhost:8083}
+              predicates:
+                - Path=/api/factures/**,/api/paiements/**,/api/tarifs/**
+            - id: cabinet
+              uri: ${CABINET_SERVICE_URL:http://localhost:8084}
+              predicates:
+                - Path=/api/cabinets/**,/api/locaux/**
+            - id: dossier
+              uri: ${DOSSIER_SERVICE_URL:http://localhost:8085}
+              predicates:
+                - Path=/api/documents/**,/api/fichiers/**

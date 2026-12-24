@@ -3,3 +3,13 @@ server:
 spring:
   application:
     name: rendezvous-service
+  datasource:
+    url: jdbc:postgresql://localhost:5432/rendezvous_db
+    username: postgres
+    password: ${DB_PASSWORD:postgres}
+  jpa:
+    hibernate:
+      ddl-auto: update
+medilink:
+  jwt:
+    secret: ${JWT_SECRET:change-moi-avec-la-meme-cle-que-la-gateway-medilink}

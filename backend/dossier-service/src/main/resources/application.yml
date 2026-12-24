@@ -10,6 +10,7 @@ spring:
       max-request-size: 10MB
   mongodb:            # Spring Boot 4
     uri: mongodb://localhost:27017/dossiers_db
-  data:
-    mongodb:          # Spring Boot 3
-      uri: mongodb://localhost:27017/dossiers_db
+medilink:
+  jwt:
+    secret: ${JWT_SECRET:change-moi-avec-la-meme-cle-que-la-gateway-medilink}
+  rendezvous-service-url: ${RENDEZVOUS_SERVICE_URL:http://localhost:8082}
