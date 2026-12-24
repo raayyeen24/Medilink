@@ -3,3 +3,34 @@ server:
 spring:
   application:
     name: gateway
+  cloud:
+    gateway:
+      server:
+        webflux:
+          globalcors:
+            cors-configurations:
+              '[/**]':
+                allowedOrigins: "http://localhost:4200"
+                allowedMethods: "*"
+                allowedHeaders: "*"
+          routes:
+            - id: identite
+              uri: http://localhost:8081
+              predicates:
+                - Path=/api/auth/**,/api/users/**,/api/utilisateurs/**
+            - id: rendezvous
+              uri: http://localhost:8082
+              predicates:
+                - Path=/api/rendezvous/**,/api/praticiens/**
+            - id: facturation
+              uri: http://localhost:8083
+              predicates:
+                - Path=/api/factures/**,/api/paiements/**
+            - id: cabinet
+              uri: http://localhost:8084
+              predicates:
+                - Path=/api/cabinets/**,/api/locaux/**
+            - id: dossier
+              uri: http://localhost:8085
+              predicates:
+                - Path=/api/documents/**,/api/fichiers/**
