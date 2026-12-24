@@ -3,3 +3,10 @@ server:
 spring:
   application:
     name: facturation-service
+  datasource:
+    url: jdbc:postgresql://localhost:5432/facturation_db
+    username: postgres
+    password: ${DB_PASSWORD:medilink}
+  jpa:
+    hibernate:
+      ddl-auto: update
