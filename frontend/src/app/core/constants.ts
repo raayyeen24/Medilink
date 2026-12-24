@@ -11,6 +11,7 @@ export const API_ENDPOINTS = {
     login: '/auth/login',
     register: '/auth/register',
     me: '/users/me',
+    medecins: '/users/medecins',
     exists: (id: number) => `/users/${id}/exists`,
   },
   utilisateurs: {
@@ -20,6 +21,7 @@ export const API_ENDPOINTS = {
   rendezvous: {
     base: '/rendezvous',
     ping: '/rendezvous/ping',
+    creneauxOccupes: '/rendezvous/creneaux-occupes',
     praticiens: '/praticiens',
   },
   dossier: {

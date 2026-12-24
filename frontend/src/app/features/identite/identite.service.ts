@@ -2,7 +2,7 @@ import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { API_ENDPOINTS } from '../../core/constants';
 import { ApiService } from '../../core/services/api.service';
-import { User } from '../../shared/models';
+import { MedecinPublic, User } from '../../shared/models';
 
 @Injectable({ providedIn: 'root' })
 export class IdentiteService {
@@ -11,6 +11,10 @@ export class IdentiteService {
   /** Endpoints réellement présents sur origin/develop (FastAPI) */
   getMe(): Observable<User> {
     return this.api.get<User>(API_ENDPOINTS.auth.me);
+  }
+
+  listMedecins(q?: string, specialite?: string): Observable<MedecinPublic[]> {
+    return this.api.get<MedecinPublic[]>(API_ENDPOINTS.auth.medecins, { q, specialite });
   }
 
   userExists(userId: number): Observable<{ exists: boolean }> {

@@ -75,6 +75,28 @@ function passwordMatchValidator(group: AbstractControl): ValidationErrors | null
               <span class="form-hint">Le rôle ADMIN n’est pas ouvert à l’auto-inscription.</span>
             </div>
 
+            @if (form.controls.role.value === 'MEDECIN') {
+              <div class="form-field">
+                <label class="form-label" for="reg-specialite">Spécialité</label>
+                <input id="reg-specialite" list="med-specialites" class="form-control" formControlName="specialite" placeholder="Ex. Cardiologie" />
+                <datalist id="med-specialites">
+                  <option value="Médecine générale"></option>
+                  <option value="Cardiologie"></option>
+                  <option value="Dermatologie"></option>
+                  <option value="Pédiatrie"></option>
+                  <option value="Gynécologie"></option>
+                  <option value="Ophtalmologie"></option>
+                  <option value="Neurologie"></option>
+                  <option value="Orthopédie"></option>
+                </datalist>
+              </div>
+
+              <div class="form-field">
+                <label class="form-label" for="reg-cabinet">Cabinet / Établissement</label>
+                <input id="reg-cabinet" class="form-control" formControlName="cabinetNom" placeholder="Ex. Cabinet Médical Centre" />
+              </div>
+            }
+
             <div class="form-field">
               <label class="form-label" for="reg-pw">Mot de passe <span class="req">*</span></label>
               <input id="reg-pw" type="password" class="form-control" formControlName="password" placeholder="Minimum 6 caractères" />
@@ -139,6 +161,8 @@ export class Register {
       email: ['', [Validators.required, Validators.email]],
       telephone: [''],
       role: ['PATIENT' as UserRole],
+      specialite: [''],
+      cabinetNom: [''],
       password: ['', [Validators.required, Validators.minLength(6)]],
       confirmPassword: ['', [Validators.required]],
     },
@@ -162,9 +186,12 @@ export class Register {
 
     this.auth
       .register({
-        nom: `${v.prenom.trim()} ${v.nom.trim()}`.trim(),
+        prenom: v.prenom.trim(),
+        nom: v.nom.trim(),
         email: v.email.trim(),
         telephone: v.telephone.trim() || null,
+        specialite: v.role === 'MEDECIN' ? (v.specialite.trim() || null) : null,
+        cabinetNom: v.role === 'MEDECIN' ? (v.cabinetNom.trim() || null) : null,
         mot_de_passe: v.password,
         roles: [v.role],
       })

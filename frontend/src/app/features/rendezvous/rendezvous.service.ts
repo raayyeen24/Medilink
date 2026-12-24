@@ -4,6 +4,13 @@ import { API_ENDPOINTS } from '../../core/constants';
 import { ApiService } from '../../core/services/api.service';
 import { RendezVous } from '../../shared/models';
 
+export interface CreneauOccupe {
+  id: string;
+  heure: string;
+  dureeMinutes: number;
+  statut: string;
+}
+
 @Injectable({ providedIn: 'root' })
 export class RendezvousService {
   private readonly api = inject(ApiService);
@@ -12,9 +19,20 @@ export class RendezvousService {
     return this.api.getText(API_ENDPOINTS.rendezvous.ping);
   }
 
-  /** Endpoints métier préparés (en attente d'implémentation sur rendezvous-service :8082) */
-  list(): Observable<RendezVous[]> {
-    return this.api.get<RendezVous[]>(API_ENDPOINTS.rendezvous.base);
+  list(params?: {
+    patientId?: number;
+    praticienId?: number;
+    date?: string;
+    statut?: string;
+  }): Observable<RendezVous[]> {
+    return this.api.get<RendezVous[]>(API_ENDPOINTS.rendezvous.base, params);
+  }
+
+  creneauxOccupes(praticienId: number, date: string): Observable<CreneauOccupe[]> {
+    return this.api.get<CreneauOccupe[]>(API_ENDPOINTS.rendezvous.creneauxOccupes, {
+      praticienId,
+      date,
+    });
   }
 
   create(payload: Partial<RendezVous>): Observable<RendezVous> {

@@ -20,10 +20,23 @@ export interface LoginPayload {
 
 export interface RegisterPayload {
   nom: string;
+  prenom?: string;
   email: string;
   mot_de_passe: string;
   telephone?: string | null;
+  specialite?: string | null;
+  cabinetNom?: string | null;
   roles?: UserRole[];
+}
+
+export interface MedecinPublic {
+  id: number;
+  prenom?: string | null;
+  nom: string;
+  specialite?: string | null;
+  telephone?: string | null;
+  cabinetNom?: string | null;
+  statut: string;
 }
 
 export interface TokenResponse {

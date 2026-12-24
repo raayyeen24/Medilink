@@ -1,7 +1,9 @@
-import { Component, computed, inject } from '@angular/core';
+import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { AuthService } from '../../../core/services/auth.service';
 import { DemoDataService } from '../../../core/services/demo-data.service';
+import { RendezvousService } from '../../rendezvous/rendezvous.service';
+import { RendezVous } from '../../../shared/models';
 import { Icon } from '../../../shared/components/icon/icon';
 import { StatCard } from '../../../shared/components/stat-card/stat-card';
 import { StatusBadge } from '../../../shared/components/status-badge/status-badge';
@@ -181,13 +183,29 @@ import { StatusBadge } from '../../../shared/components/status-badge/status-badg
     .min-w-0 { min-width: 0; }
   `,
 })
-export class PatientDashboard {
+export class PatientDashboard implements OnInit {
   readonly auth = inject(AuthService);
   private readonly demo = inject(DemoDataService);
+  private readonly rdvApi = inject(RendezvousService);
 
-  readonly myRdv = computed(() =>
-    this.demo.rendezvous().filter((r) => r.patientId === 101)
-  );
+  private readonly realRdv = signal<RendezVous[]>([]);
+
+  readonly myRdv = computed(() => {
+    if (this.auth.isDemoMode()) {
+      return this.demo.rendezvous().filter((r) => r.patientId === 101);
+    }
+    return this.realRdv();
+  });
+
+  ngOnInit(): void {
+    const userId = this.auth.currentUser()?.id;
+    if (!this.auth.isDemoMode() && userId) {
+      this.rdvApi.list({ patientId: userId }).subscribe({
+        next: (list) => this.realRdv.set(list),
+        error: () => {},
+      });
+    }
+  }
   readonly nextRdv = computed(() =>
     this.myRdv().find((r) => r.statut === 'CONFIRME' || r.statut === 'EN_ATTENTE') ?? null
   );

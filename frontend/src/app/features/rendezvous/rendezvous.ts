@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormBuilder, FormsModule, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
 import { AuthService } from '../../core/services/auth.service';
@@ -10,7 +10,9 @@ import { PageHeader } from '../../shared/components/page-header/page-header';
 import { SearchBar } from '../../shared/components/search-bar/search-bar';
 import { StatCard } from '../../shared/components/stat-card/stat-card';
 import { StatusBadge } from '../../shared/components/status-badge/status-badge';
-import { RendezVous, StatutRendezVous, TypeConsultation } from '../../shared/models';
+import { MedecinPublic, RendezVous, StatutRendezVous, TypeConsultation } from '../../shared/models';
+import { IdentiteService } from '../identite/identite.service';
+import { CreneauOccupe, RendezvousService } from './rendezvous.service';
 
 @Component({
   selector: 'app-rendezvous',
@@ -27,7 +29,7 @@ import { RendezVous, StatutRendezVous, TypeConsultation } from '../../shared/mod
   template: `
     <app-page-header
       title="Rendez-vous"
-      subtitle="Planification, vue calendrier, consultations à domicile et disponibilités praticiens."
+      subtitle="Recherchez un médecin inscrit, consultez ses informations et réservez votre créneau."
       [breadcrumbs]="[{ label: 'Dashboard', route: '/dashboard' }, { label: 'Rendez-vous' }]"
     >
       <button type="button" class="btn btn-primary" (click)="openBooking()">
@@ -36,26 +38,29 @@ import { RendezVous, StatutRendezVous, TypeConsultation } from '../../shared/mod
       </button>
     </app-page-header>
 
-    <div class="alert alert-info mb-4">
-      <app-icon name="info" [size]="18" />
-      <span>
-        Le service <code>rendezvous-service (:8082)</code> expose actuellement <code>GET /api/rendezvous/ping</code>.
-        Les données ci-dessous sont des <strong>données de démonstration</strong> prêtes à être branchées sur les endpoints métier.
-      </span>
-    </div>
+    @if (errorRdv()) {
+      <div class="alert alert-danger mb-4">
+        <app-icon name="alert" [size]="18" />
+        <span>{{ errorRdv() }}</span>
+        <button type="button" class="btn btn-sm btn-secondary" (click)="loadRendezVous()">Réessayer</button>
+      </div>
+    }
 
     <div class="grid grid-4 mb-4">
       <app-stat-card label="Total rendez-vous" [value]="allRdv().length" icon="calendar" tone="navy" />
       <app-stat-card label="Confirmés" [value]="countStatut('CONFIRME')" icon="check-circle" tone="success" />
       <app-stat-card label="En attente" [value]="countStatut('EN_ATTENTE')" icon="clock" tone="warning" />
-      <app-stat-card label="À domicile" [value]="domicileCount()" icon="home" tone="violet" />
+      <app-stat-card label="Médecins inscrits" [value]="medecins().length" icon="stethoscope" tone="violet" />
     </div>
 
     <div class="card">
       <div class="toolbar">
         <div class="tabs" role="tablist">
           <button type="button" class="tab-btn" [class.active]="activeTab() === 'liste'" (click)="activeTab.set('liste')">
-            <app-icon name="list" [size]="15" /> Liste
+            <app-icon name="list" [size]="15" /> Mes rendez-vous
+          </button>
+          <button type="button" class="tab-btn" [class.active]="activeTab() === 'medecins'" (click)="activeTab.set('medecins')">
+            <app-icon name="stethoscope" [size]="15" /> Médecins ({{ filteredMedecins().length }})
           </button>
           <button type="button" class="tab-btn" [class.active]="activeTab() === 'calendrier'" (click)="activeTab.set('calendrier')">
             <app-icon name="calendar" [size]="15" /> Calendrier
@@ -67,7 +72,7 @@ import { RendezVous, StatutRendezVous, TypeConsultation } from '../../shared/mod
 
         @if (activeTab() === 'liste') {
           <div class="toolbar-group">
-            <app-search-bar [(value)]="search" placeholder="Patient, praticien, motif..." />
+            <app-search-bar [(value)]="search" placeholder="Patient, médecin, motif..." />
             <select class="filter-select" [ngModel]="statutFilter()" (ngModelChange)="statutFilter.set($event); page.set(1)">
               <option value="">Tous statuts</option>
               <option value="CONFIRME">Confirmé</option>
@@ -78,56 +83,123 @@ import { RendezVous, StatutRendezVous, TypeConsultation } from '../../shared/mod
             <input type="date" class="filter-select" [ngModel]="dateFilter()" (ngModelChange)="dateFilter.set($event); page.set(1)" aria-label="Filtrer par date" />
           </div>
         }
+
+        @if (activeTab() === 'medecins') {
+          <div class="toolbar-group">
+            <app-search-bar [(value)]="medecinSearch" placeholder="Rechercher un médecin par nom..." />
+            <select class="filter-select" [ngModel]="specialiteFilter()" (ngModelChange)="specialiteFilter.set($event)">
+              <option value="">Toutes spécialités</option>
+              @for (sp of availableSpecialites(); track sp) {
+                <option [value]="sp">{{ sp }}</option>
+              }
+            </select>
+          </div>
+        }
       </div>
 
       @if (activeTab() === 'liste') {
-        <app-data-table
-          [columns]="columns"
-          [totalItems]="filteredRdv().length"
-          [pageSize]="6"
-          [(page)]="page"
-          emptyTitle="Aucun rendez-vous trouvé"
-          emptyMessage="Essayez d’autres filtres ou réservez un nouveau rendez-vous."
-        >
-          @for (rdv of pagedRdv(); track rdv.id) {
-            <tr>
-              <td>
-                <div class="fw-600">{{ rdv.date }}</div>
-                <div class="text-xs text-muted">{{ rdv.heure }} · {{ rdv.dureeMinutes }} min</div>
-              </td>
-              <td>
-                <div class="fw-600">{{ rdv.patientNom }}</div>
-                <div class="text-xs text-muted">{{ rdv.id }}</div>
-              </td>
-              <td>
-                <div class="fw-600">{{ rdv.praticienNom }}</div>
-                <div class="text-xs text-muted">{{ rdv.specialite }}</div>
-              </td>
-              <td>
-                <app-status-badge [status]="rdv.type" [dot]="false" />
-                <div class="text-xs text-muted mt-1">{{ rdv.type === 'DOMICILE' ? (rdv.adresseDomicile || 'Adresse à préciser') : rdv.cabinetNom }}</div>
-              </td>
-              <td><app-status-badge [status]="rdv.statut" /></td>
-              <td style="text-align:right">
-                <div class="flex gap-2 justify-end">
-                  <button type="button" class="btn btn-ghost btn-icon btn-sm" (click)="selectedRdv.set(rdv)" title="Détails">
-                    <app-icon name="eye" [size]="16" />
-                  </button>
-                  @if (rdv.statut === 'EN_ATTENTE') {
-                    <button type="button" class="btn btn-ghost btn-icon btn-sm" style="color:var(--ml-success)" (click)="updateStatut(rdv, 'CONFIRME')" title="Confirmer">
-                      <app-icon name="check" [size]="16" />
+        @if (loadingRdv()) {
+          <div class="state-box">
+            <span class="spinner"></span>
+            <span>Chargement des rendez-vous...</span>
+          </div>
+        } @else {
+          <app-data-table
+            [columns]="columns"
+            [totalItems]="filteredRdv().length"
+            [pageSize]="6"
+            [(page)]="page"
+            emptyTitle="Aucun rendez-vous trouvé"
+            emptyMessage="Essayez d’autres filtres ou réservez un nouveau rendez-vous avec un médecin inscrit."
+          >
+            @for (rdv of pagedRdv(); track rdv.id) {
+              <tr>
+                <td>
+                  <div class="fw-600">{{ rdv.date }}</div>
+                  <div class="text-xs text-muted">{{ rdv.heure }} · {{ rdv.dureeMinutes }} min</div>
+                </td>
+                <td>
+                  <div class="fw-600">{{ rdv.patientNom }}</div>
+                  <div class="text-xs text-muted">{{ rdv.id }}</div>
+                </td>
+                <td>
+                  <div class="fw-600">{{ rdv.praticienNom }}</div>
+                  <div class="text-xs text-muted">{{ rdv.specialite }}</div>
+                </td>
+                <td>
+                  <app-status-badge [status]="rdv.type" [dot]="false" />
+                  <div class="text-xs text-muted mt-1">{{ rdv.type === 'DOMICILE' ? (rdv.adresseDomicile || 'Adresse à préciser') : rdv.cabinetNom }}</div>
+                </td>
+                <td><app-status-badge [status]="rdv.statut" /></td>
+                <td style="text-align:right">
+                  <div class="flex gap-2 justify-end">
+                    <button type="button" class="btn btn-ghost btn-icon btn-sm" (click)="selectedRdv.set(rdv)" title="Détails">
+                      <app-icon name="eye" [size]="16" />
                     </button>
-                  }
-                  @if (rdv.statut !== 'ANNULE' && rdv.statut !== 'TERMINE') {
-                    <button type="button" class="btn btn-ghost btn-icon btn-sm" style="color:var(--ml-danger)" (click)="updateStatut(rdv, 'ANNULE')" title="Annuler">
-                      <app-icon name="x" [size]="16" />
-                    </button>
-                  }
+                    @if (rdv.statut === 'EN_ATTENTE') {
+                      <button type="button" class="btn btn-ghost btn-icon btn-sm" style="color:var(--ml-success)" (click)="updateStatut(rdv, 'CONFIRME')" title="Confirmer">
+                        <app-icon name="check" [size]="16" />
+                      </button>
+                    }
+                    @if (rdv.statut !== 'ANNULE' && rdv.statut !== 'TERMINE') {
+                      <button type="button" class="btn btn-ghost btn-icon btn-sm" style="color:var(--ml-danger)" (click)="updateStatut(rdv, 'ANNULE')" title="Annuler">
+                        <app-icon name="x" [size]="16" />
+                      </button>
+                    }
+                  </div>
+                </td>
+              </tr>
+            }
+          </app-data-table>
+        }
+      }
+
+      @if (activeTab() === 'medecins') {
+        @if (loadingMedecins()) {
+          <div class="state-box">
+            <span class="spinner"></span>
+            <span>Chargement des médecins inscrits...</span>
+          </div>
+        } @else if (errorMedecins()) {
+          <div class="alert alert-danger">
+            <app-icon name="alert" [size]="18" />
+            <span>{{ errorMedecins() }}</span>
+            <button type="button" class="btn btn-sm btn-secondary" (click)="loadMedecins()">Réessayer</button>
+          </div>
+        } @else if (filteredMedecins().length === 0) {
+          <div class="state-box">
+            <app-icon name="stethoscope" [size]="28" />
+            <strong>Aucun médecin disponible</strong>
+            <p class="text-sm text-muted">
+              {{ medecins().length === 0
+                ? 'Aucun médecin actif n’est encore inscrit sur MediLink.'
+                : 'Aucun médecin ne correspond à vos critères de recherche.' }}
+            </p>
+          </div>
+        } @else {
+          <div class="grid grid-3">
+            @for (m of filteredMedecins(); track m.id) {
+              <div class="med-card">
+                <div class="med-head">
+                  <span class="avatar avatar-md">{{ medecinInitials(m) }}</span>
+                  <div class="min-w-0 flex-1">
+                    <div class="fw-700 truncate">{{ formatMedecinName(m) }}</div>
+                    <div class="text-xs text-muted">{{ m.specialite || 'Médecine générale' }}</div>
+                  </div>
+                  <app-status-badge [status]="m.statut || 'ACTIF'" />
                 </div>
-              </td>
-            </tr>
-          }
-        </app-data-table>
+                <div class="med-meta">
+                  <div><app-icon name="building" [size]="14" /> <span>{{ m.cabinetNom || 'Cabinet non renseigné' }}</span></div>
+                  <div><app-icon name="phone" [size]="14" /> <span>{{ m.telephone || 'Téléphone non renseigné' }}</span></div>
+                </div>
+                <button type="button" class="btn btn-primary btn-sm w-full" (click)="openBooking(m)">
+                  <app-icon name="calendar" [size]="15" />
+                  Prendre rendez-vous
+                </button>
+              </div>
+            }
+          </div>
+        }
       }
 
       @if (activeTab() === 'calendrier') {
@@ -204,7 +276,7 @@ import { RendezVous, StatutRendezVous, TypeConsultation } from '../../shared/mod
             </div>
             <div class="detail-grid">
               <div><small>Patient</small><strong>{{ r.patientNom }}</strong></div>
-              <div><small>Praticien</small><strong>{{ r.praticienNom }}</strong></div>
+              <div><small>Médecin</small><strong>{{ r.praticienNom }}</strong></div>
               <div><small>Spécialité</small><strong>{{ r.specialite }}</strong></div>
               <div><small>Établissement</small><strong>{{ r.cabinetNom }}</strong></div>
               <div class="full"><small>Motif</small><strong>{{ r.motif }}</strong></div>
@@ -229,7 +301,7 @@ import { RendezVous, StatutRendezVous, TypeConsultation } from '../../shared/mod
     <!-- Réservation -->
     @if (bookingOpen()) {
       <div class="modal-backdrop" (click)="bookingOpen.set(false)">
-        <div class="modal-panel" (click)="$event.stopPropagation()">
+        <div class="modal-panel modal-lg" (click)="$event.stopPropagation()">
           <div class="modal-header">
             <h3>Réserver un rendez-vous</h3>
             <button type="button" class="btn btn-ghost btn-icon btn-sm" (click)="bookingOpen.set(false)">
@@ -237,58 +309,154 @@ import { RendezVous, StatutRendezVous, TypeConsultation } from '../../shared/mod
             </button>
           </div>
           <form [formGroup]="form" (ngSubmit)="submitBooking()">
-            <div class="modal-body form-grid">
-              <div class="form-field">
-                <label class="form-label">Patient <span class="req">*</span></label>
-                <input class="form-control" formControlName="patientNom" placeholder="Nom du patient" />
-              </div>
-              <div class="form-field">
-                <label class="form-label">Praticien <span class="req">*</span></label>
-                <select class="form-control" formControlName="praticienId">
-                  @for (p of praticiens(); track p.id) {
-                    <option [value]="p.id">{{ p.prenom }} {{ p.nom }} — {{ p.specialite }}</option>
-                  }
-                </select>
-              </div>
-              <div class="form-field">
-                <label class="form-label">Date <span class="req">*</span></label>
-                <input type="date" class="form-control" formControlName="date" />
-              </div>
-              <div class="form-field">
-                <label class="form-label">Heure <span class="req">*</span></label>
-                <input type="time" class="form-control" formControlName="heure" />
-              </div>
-              <div class="form-field">
-                <label class="form-label">Type de consultation</label>
-                <select class="form-control" formControlName="type">
-                  <option value="CABINET">Au cabinet</option>
-                  <option value="TELECONSULTATION">Téléconsultation</option>
-                  <option value="DOMICILE">À domicile</option>
-                </select>
-              </div>
-              <div class="form-field">
-                <label class="form-label">Durée</label>
-                <select class="form-control" formControlName="dureeMinutes">
-                  <option [value]="20">20 minutes</option>
-                  <option [value]="30">30 minutes</option>
-                  <option [value]="45">45 minutes</option>
-                  <option [value]="60">60 minutes</option>
-                </select>
-              </div>
-              @if (form.controls.type.value === 'DOMICILE') {
-                <div class="form-field full">
-                  <label class="form-label">Adresse de consultation à domicile <span class="req">*</span></label>
-                  <input class="form-control" formControlName="adresseDomicile" placeholder="Rue, ville, code postal..." />
+            <div class="modal-body">
+              @if (bookingError()) {
+                <div class="alert alert-danger mb-3">
+                  <app-icon name="alert" [size]="18" />
+                  <span>{{ bookingError() }}</span>
                 </div>
               }
-              <div class="form-field full">
-                <label class="form-label">Motif <span class="req">*</span></label>
-                <textarea class="form-control" formControlName="motif" placeholder="Décrivez brièvement le motif de la consultation"></textarea>
+
+              @if (loadingMedecins()) {
+                <div class="state-box mb-3">
+                  <span class="spinner spinner-sm"></span>
+                  <span>Chargement des médecins disponibles...</span>
+                </div>
+              } @else if (errorMedecins()) {
+                <div class="alert alert-danger mb-3">
+                  <app-icon name="alert" [size]="18" />
+                  <span>{{ errorMedecins() }}</span>
+                  <button type="button" class="btn btn-sm btn-secondary" (click)="loadMedecins()">Réessayer</button>
+                </div>
+              } @else if (medecins().length === 0) {
+                <div class="alert alert-warning mb-3">
+                  <app-icon name="info" [size]="18" />
+                  <span>Aucun médecin inscrit et actif n’est disponible pour le moment.</span>
+                </div>
+              } @else {
+                <div class="booking-filter-bar mb-3">
+                  <input
+                    type="text"
+                    class="form-control"
+                    [ngModel]="medecinSearch()"
+                    [ngModelOptions]="{ standalone: true }"
+                    (ngModelChange)="medecinSearch.set($event)"
+                    placeholder="Rechercher un médecin par nom..."
+                  />
+                  <select
+                    class="form-control"
+                    [ngModel]="specialiteFilter()"
+                    [ngModelOptions]="{ standalone: true }"
+                    (ngModelChange)="specialiteFilter.set($event)"
+                  >
+                    <option value="">Toutes spécialités</option>
+                    @for (sp of availableSpecialites(); track sp) {
+                      <option [value]="sp">{{ sp }}</option>
+                    }
+                  </select>
+                </div>
+              }
+
+              <div class="form-grid">
+                <div class="form-field">
+                  <label class="form-label">Patient <span class="req">*</span></label>
+                  <input class="form-control" formControlName="patientNom" placeholder="Nom du patient" />
+                </div>
+
+                <div class="form-field">
+                  <label class="form-label">Médecin <span class="req">*</span></label>
+                  <select
+                    class="form-control"
+                    formControlName="praticienId"
+                    (change)="onPraticienOrDateChange()"
+                  >
+                    <option [ngValue]="0" disabled>Sélectionnez un médecin</option>
+                    @for (m of filteredMedecins(); track m.id) {
+                      <option [ngValue]="m.id">
+                        {{ formatMedecinName(m) }} — {{ m.specialite || 'Médecine générale' }}
+                      </option>
+                    }
+                  </select>
+                  @if (filteredMedecins().length === 0 && medecins().length > 0) {
+                    <span class="form-hint">Aucun médecin ne correspond aux filtres ci-dessus.</span>
+                  }
+                </div>
+
+                @if (selectedBookingMedecin(); as doc) {
+                  <div class="form-field full">
+                    <div class="selected-doc-card">
+                      <div>
+                        <strong>{{ formatMedecinName(doc) }}</strong>
+                        <span class="text-xs text-muted"> · {{ doc.specialite || 'Médecine générale' }}</span>
+                      </div>
+                      <div class="text-xs text-muted">
+                        Cabinet : {{ doc.cabinetNom || 'Non renseigné' }} · Tél : {{ doc.telephone || 'Non renseigné' }}
+                      </div>
+                    </div>
+                  </div>
+                }
+
+                <div class="form-field">
+                  <label class="form-label">Date <span class="req">*</span></label>
+                  <input type="date" class="form-control" formControlName="date" (change)="onPraticienOrDateChange()" />
+                </div>
+
+                <div class="form-field">
+                  <label class="form-label">Heure <span class="req">*</span></label>
+                  <input type="time" class="form-control" formControlName="heure" />
+                </div>
+
+                @if (creneauxOccupes().length > 0) {
+                  <div class="form-field full">
+                    <div class="occupied-box">
+                      <span class="text-xs fw-600">Créneaux déjà réservés ce jour :</span>
+                      <div class="flex gap-2 flex-wrap mt-1">
+                        @for (c of creneauxOccupes(); track c.id) {
+                          <span class="occupied-chip">{{ c.heure }} ({{ c.dureeMinutes }} min)</span>
+                        }
+                      </div>
+                    </div>
+                  </div>
+                }
+
+                <div class="form-field">
+                  <label class="form-label">Type de consultation</label>
+                  <select class="form-control" formControlName="type">
+                    <option value="CABINET">Au cabinet</option>
+                    <option value="TELECONSULTATION">Téléconsultation</option>
+                    <option value="DOMICILE">À domicile</option>
+                  </select>
+                </div>
+
+                <div class="form-field">
+                  <label class="form-label">Durée</label>
+                  <select class="form-control" formControlName="dureeMinutes">
+                    <option [ngValue]="20">20 minutes</option>
+                    <option [ngValue]="30">30 minutes</option>
+                    <option [ngValue]="45">45 minutes</option>
+                    <option [ngValue]="60">60 minutes</option>
+                  </select>
+                </div>
+
+                @if (form.controls.type.value === 'DOMICILE') {
+                  <div class="form-field full">
+                    <label class="form-label">Adresse de consultation à domicile <span class="req">*</span></label>
+                    <input class="form-control" formControlName="adresseDomicile" placeholder="Rue, ville, code postal..." />
+                  </div>
+                }
+
+                <div class="form-field full">
+                  <label class="form-label">Motif <span class="req">*</span></label>
+                  <textarea class="form-control" formControlName="motif" placeholder="Décrivez brièvement le motif de la consultation"></textarea>
+                </div>
               </div>
             </div>
             <div class="modal-footer">
               <button type="button" class="btn btn-secondary" (click)="bookingOpen.set(false)">Annuler</button>
-              <button type="submit" class="btn btn-primary">Confirmer la réservation</button>
+              <button type="submit" class="btn btn-primary" [disabled]="submitting() || medecins().length === 0">
+                @if (submitting()) { <span class="spinner spinner-sm"></span> }
+                Confirmer la réservation
+              </button>
             </div>
           </form>
         </div>
@@ -298,6 +466,34 @@ import { RendezVous, StatutRendezVous, TypeConsultation } from '../../shared/mod
   styles: `
     .justify-end { justify-content: flex-end; }
     .mt-1 { margin-top: 4px; }
+    .w-full { width: 100%; }
+    .flex-1 { flex: 1; }
+    .min-w-0 { min-width: 0; }
+    .state-box {
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 8px; padding: 32px 16px; text-align: center; color: var(--ml-text-secondary);
+    }
+    .med-card {
+      padding: 16px; border-radius: 12px; border: 1px solid var(--ml-border);
+      background: var(--ml-surface-alt); display: flex; flex-direction: column; gap: 12px;
+    }
+    .med-head { display: flex; align-items: center; gap: 10px; }
+    .med-meta { display: flex; flex-direction: column; gap: 6px; font-size: 0.82rem; color: var(--ml-text-secondary); }
+    .med-meta > div { display: flex; align-items: center; gap: 6px; }
+    .booking-filter-bar { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .selected-doc-card {
+      padding: 10px 12px; border-radius: 10px; border: 1px solid var(--ml-turquoise);
+      background: var(--ml-turquoise-soft); color: var(--ml-navy);
+    }
+    .occupied-box {
+      padding: 8px 12px; border-radius: 8px; border: 1px solid var(--ml-warning);
+      background: var(--ml-warning-soft); color: #9c5712;
+    }
+    .occupied-chip {
+      font-size: 0.74rem; font-weight: 600; padding: 2px 8px; border-radius: 99px;
+      background: rgba(255, 255, 255, 0.75);
+    }
+    .modal-lg { max-width: 660px; }
     .cal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
     .cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
     .cal-dow { text-align: center; font-size: 0.74rem; font-weight: 700; text-transform: uppercase; color: var(--ml-text-muted); padding: 6px 0; }
@@ -331,17 +527,23 @@ import { RendezVous, StatutRendezVous, TypeConsultation } from '../../shared/mod
     .detail-grid small { display: block; font-size: 0.74rem; color: var(--ml-text-muted); margin-bottom: 2px; }
     .detail-grid strong { color: var(--ml-navy); font-size: 0.9rem; }
     code { background: rgba(16, 38, 75, 0.08); padding: 1px 5px; border-radius: 4px; font-size: 0.78rem; }
-    @media (max-width: 720px) { .cal-grid { grid-template-columns: repeat(2, 1fr); } .cal-dow { display: none; } }
+    @media (max-width: 720px) {
+      .cal-grid { grid-template-columns: repeat(2, 1fr); }
+      .cal-dow { display: none; }
+      .booking-filter-bar { grid-template-columns: 1fr; }
+    }
   `,
 })
-export class Rendezvous {
+export class Rendezvous implements OnInit {
   private readonly auth = inject(AuthService);
   private readonly demo = inject(DemoDataService);
+  private readonly identiteApi = inject(IdentiteService);
+  private readonly rdvApi = inject(RendezvousService);
   private readonly notifications = inject(NotificationService);
   private readonly route = inject(ActivatedRoute);
   private readonly fb = inject(FormBuilder);
 
-  readonly activeTab = signal<'liste' | 'calendrier' | 'disponibilites'>('liste');
+  readonly activeTab = signal<'liste' | 'medecins' | 'calendrier' | 'disponibilites'>('liste');
   readonly search = signal('');
   readonly statutFilter = signal('');
   readonly dateFilter = signal('');
@@ -349,15 +551,52 @@ export class Rendezvous {
   readonly selectedRdv = signal<RendezVous | null>(null);
   readonly bookingOpen = signal(false);
 
-  readonly allRdv = this.demo.rendezvous;
+  // Médecins réels (identite-service)
+  readonly medecins = signal<MedecinPublic[]>([]);
+  readonly loadingMedecins = signal(true);
+  readonly errorMedecins = signal('');
+  readonly medecinSearch = signal('');
+  readonly specialiteFilter = signal('');
+
+  // Rendez-vous réels (rendezvous-service)
+  readonly realRdv = signal<RendezVous[]>([]);
+  readonly loadingRdv = signal(false);
+  readonly errorRdv = signal('');
+  readonly submitting = signal(false);
+  readonly bookingError = signal('');
+  readonly creneauxOccupes = signal<CreneauOccupe[]>([]);
+
+  readonly allRdv = computed(() =>
+    this.auth.isDemoMode() ? this.demo.rendezvous() : this.realRdv()
+  );
   readonly disponibilites = this.demo.disponibilites;
-  readonly praticiens = computed(() => this.demo.users().filter((u) => u.roles.includes('MEDECIN')));
   readonly weekDays = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'];
+
+  readonly availableSpecialites = computed(() => {
+    const set = new Set<string>();
+    for (const m of this.medecins()) {
+      set.add(m.specialite?.trim() || 'Médecine générale');
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  });
+
+  readonly filteredMedecins = computed(() => {
+    const q = this.medecinSearch().toLowerCase().trim();
+    const sp = this.specialiteFilter().toLowerCase().trim();
+    return this.medecins().filter((m) => {
+      const fullName = this.formatMedecinName(m).toLowerCase();
+      const spec = (m.specialite || 'Médecine générale').toLowerCase();
+      const cab = (m.cabinetNom || '').toLowerCase();
+      const matchQ = !q || fullName.includes(q) || spec.includes(q) || cab.includes(q);
+      const matchSp = !sp || spec === sp;
+      return matchQ && matchSp;
+    });
+  });
 
   readonly columns: TableColumn[] = [
     { key: 'date', label: 'Date & Heure' },
     { key: 'patient', label: 'Patient' },
-    { key: 'praticien', label: 'Praticien' },
+    { key: 'praticien', label: 'Médecin' },
     { key: 'type', label: 'Consultation' },
     { key: 'statut', label: 'Statut' },
     { key: 'actions', label: 'Actions', align: 'right' },
@@ -365,8 +604,8 @@ export class Rendezvous {
 
   readonly form = this.fb.nonNullable.group({
     patientNom: [this.auth.displayName(), Validators.required],
-    praticienId: [201, Validators.required],
-    date: ['2026-12-27', Validators.required],
+    praticienId: [0, [Validators.required, Validators.min(1)]],
+    date: [new Date().toISOString().slice(0, 10), Validators.required],
     heure: ['10:00', Validators.required],
     type: ['CABINET' as TypeConsultation],
     dureeMinutes: [30],
@@ -374,12 +613,22 @@ export class Rendezvous {
     motif: ['', Validators.required],
   });
 
+  readonly selectedBookingMedecin = computed(() => {
+    const id = Number(this.form.controls.praticienId.value);
+    return this.medecins().find((m) => m.id === id) ?? null;
+  });
+
   readonly filteredRdv = computed(() => {
     const q = this.search().toLowerCase().trim();
     const st = this.statutFilter();
     const dt = this.dateFilter();
     return this.allRdv().filter((r) => {
-      const mQ = !q || r.patientNom.toLowerCase().includes(q) || r.praticienNom.toLowerCase().includes(q) || r.motif.toLowerCase().includes(q) || r.id.toLowerCase().includes(q);
+      const mQ =
+        !q ||
+        r.patientNom.toLowerCase().includes(q) ||
+        r.praticienNom.toLowerCase().includes(q) ||
+        r.motif.toLowerCase().includes(q) ||
+        r.id.toLowerCase().includes(q);
       const mS = !st || r.statut === st;
       const mD = !dt || r.date === dt;
       return mQ && mS && mD;
@@ -392,7 +641,6 @@ export class Rendezvous {
   });
 
   readonly calendarDays = computed(() => {
-    // Décembre 2026 commence un mardi (index 1 en Lun-Dim)
     const cells: { day: number; date: string; events: RendezVous[] }[] = [
       { day: 0, date: 'pad-0', events: [] },
     ];
@@ -411,55 +659,182 @@ export class Rendezvous {
     const qp = this.route.snapshot.queryParamMap;
     if (qp.get('q')) this.search.set(qp.get('q')!);
     if (qp.get('tab') === 'disponibilites') this.activeTab.set('disponibilites');
-    if (qp.get('action') === 'new') this.bookingOpen.set(true);
+    if (qp.get('tab') === 'medecins') this.activeTab.set('medecins');
+    if (qp.get('action') === 'new') this.openBooking();
+  }
+
+  ngOnInit(): void {
+    this.loadMedecins();
+    if (!this.auth.isDemoMode()) {
+      this.loadRendezVous();
+    }
+  }
+
+  loadMedecins(): void {
+    this.loadingMedecins.set(true);
+    this.errorMedecins.set('');
+    this.identiteApi.listMedecins().subscribe({
+      next: (list) => {
+        this.medecins.set(list);
+        this.loadingMedecins.set(false);
+        const currentId = this.form.controls.praticienId.value;
+        if ((!currentId || !list.some((m) => m.id === currentId)) && list.length > 0) {
+          this.form.patchValue({ praticienId: list[0].id });
+          this.onPraticienOrDateChange();
+        }
+      },
+      error: (err) => {
+        this.loadingMedecins.set(false);
+        this.medecins.set([]);
+        this.errorMedecins.set(
+          err.status === 0
+            ? 'API Gateway inaccessible (http://localhost:8080). Impossible de charger les médecins.'
+            : err.error?.detail || err.error?.message || 'Erreur lors du chargement des médecins.'
+        );
+      },
+    });
+  }
+
+  loadRendezVous(): void {
+    this.loadingRdv.set(true);
+    this.errorRdv.set('');
+    const user = this.auth.currentUser();
+    const role = this.auth.activeRole();
+    const params =
+      role === 'PATIENT' && user?.id
+        ? { patientId: user.id }
+        : role === 'MEDECIN' && user?.id
+          ? { praticienId: user.id }
+          : undefined;
+
+    this.rdvApi.list(params).subscribe({
+      next: (list) => {
+        this.realRdv.set(list);
+        this.loadingRdv.set(false);
+      },
+      error: (err) => {
+        this.loadingRdv.set(false);
+        this.errorRdv.set(
+          err.status === 0
+            ? 'Service rendez-vous inaccessible via l’API Gateway.'
+            : err.error?.message || 'Impossible de charger les rendez-vous.'
+        );
+      },
+    });
+  }
+
+  formatMedecinName(m: MedecinPublic): string {
+    const full = m.prenom ? `${m.prenom} ${m.nom}` : m.nom;
+    return full.startsWith('Dr.') ? full : `Dr. ${full}`;
+  }
+
+  medecinInitials(m: MedecinPublic): string {
+    const base = (m.prenom ? `${m.prenom} ${m.nom}` : m.nom).replace(/^Dr\.\s*/i, '').trim();
+    const parts = base.split(/\s+/);
+    return parts.length >= 2 ? `${parts[0][0]}${parts[1][0]}`.toUpperCase() : base.slice(0, 2).toUpperCase();
   }
 
   countStatut(s: StatutRendezVous): number {
     return this.allRdv().filter((r) => r.statut === s).length;
   }
 
-  domicileCount(): number {
-    return this.allRdv().filter((r) => r.type === 'DOMICILE').length;
+  openBooking(preselected?: MedecinPublic): void {
+    this.bookingError.set('');
+    const firstId = preselected?.id ?? this.filteredMedecins()[0]?.id ?? this.medecins()[0]?.id ?? 0;
+    this.form.patchValue({
+      patientNom: this.auth.displayName(),
+      praticienId: firstId,
+      motif: '',
+    });
+    this.bookingOpen.set(true);
+    this.onPraticienOrDateChange();
   }
 
-  openBooking(): void {
-    this.form.patchValue({ patientNom: this.auth.displayName(), motif: '' });
-    this.bookingOpen.set(true);
+  onPraticienOrDateChange(): void {
+    const praticienId = Number(this.form.controls.praticienId.value);
+    const date = this.form.controls.date.value;
+    if (!praticienId || !date) {
+      this.creneauxOccupes.set([]);
+      return;
+    }
+    this.rdvApi.creneauxOccupes(praticienId, date).subscribe({
+      next: (slots) => this.creneauxOccupes.set(slots),
+      error: () => this.creneauxOccupes.set([]),
+    });
   }
 
   submitBooking(): void {
+    this.bookingError.set('');
     if (this.form.invalid) {
       this.form.markAllAsTouched();
       return;
     }
+
     const v = this.form.getRawValue();
-    const prat = this.praticiens().find((p) => p.id === Number(v.praticienId));
-    const newRdv: RendezVous = {
-      id: `RDV-${1050 + this.allRdv().length}`,
-      patientId: this.auth.currentUser()?.id ?? 101,
-      patientNom: v.patientNom,
-      praticienId: Number(v.praticienId),
-      praticienNom: prat ? `${prat.prenom} ${prat.nom}` : 'Dr. Karim Trabelsi',
-      specialite: prat?.specialite ?? 'Médecine générale',
-      cabinetNom: prat?.cabinetNom ?? 'Clinique Les Jasmins',
+    const doc = this.medecins().find((m) => m.id === Number(v.praticienId));
+    if (!doc) {
+      this.bookingError.set('Veuillez sélectionner un médecin inscrit.');
+      return;
+    }
+
+    if (v.type === 'DOMICILE' && !v.adresseDomicile.trim()) {
+      this.bookingError.set('Veuillez renseigner une adresse pour la consultation à domicile.');
+      return;
+    }
+
+    const user = this.auth.currentUser();
+    const payload: Partial<RendezVous> = {
+      patientId: user?.id ?? 0,
+      patientNom: v.patientNom.trim(),
+      praticienId: doc.id,
+      praticienNom: this.formatMedecinName(doc),
+      specialite: doc.specialite?.trim() || 'Médecine générale',
+      cabinetNom: doc.cabinetNom?.trim() || 'Cabinet médical',
       date: v.date,
       heure: v.heure,
       dureeMinutes: Number(v.dureeMinutes),
       type: v.type,
-      statut: 'EN_ATTENTE',
-      motif: v.motif,
-      adresseDomicile: v.type === 'DOMICILE' ? v.adresseDomicile : undefined,
+      motif: v.motif.trim(),
+      adresseDomicile: v.type === 'DOMICILE' ? v.adresseDomicile.trim() : undefined,
     };
-    this.demo.rendezvous.update((list) => [newRdv, ...list]);
-    this.bookingOpen.set(false);
-    this.notifications.success(`Rendez-vous ${newRdv.id} enregistré (mode démonstration).`);
+
+    this.submitting.set(true);
+    this.rdvApi.create(payload).subscribe({
+      next: (created) => {
+        this.submitting.set(false);
+        this.realRdv.update((list) => [created, ...list]);
+        this.bookingOpen.set(false);
+        this.notifications.success(`Rendez-vous ${created.id} enregistré avec ${created.praticienNom}.`);
+      },
+      error: (err) => {
+        this.submitting.set(false);
+        this.bookingError.set(
+          err.error?.message || err.error?.detail || 'Impossible d’enregistrer le rendez-vous.'
+        );
+      },
+    });
   }
 
   updateStatut(rdv: RendezVous, statut: StatutRendezVous): void {
-    this.demo.rendezvous.update((list) => list.map((r) => (r.id === rdv.id ? { ...r, statut } : r)));
-    this.notifications.success(
-      statut === 'CONFIRME' ? `Rendez-vous ${rdv.id} confirmé.` : `Rendez-vous ${rdv.id} annulé.`
-    );
+    if (this.auth.isDemoMode()) {
+      this.demo.rendezvous.update((list) => list.map((r) => (r.id === rdv.id ? { ...r, statut } : r)));
+      this.notifications.success(
+        statut === 'CONFIRME' ? `Rendez-vous ${rdv.id} confirmé.` : `Rendez-vous ${rdv.id} annulé.`
+      );
+      return;
+    }
+
+    this.rdvApi.update(rdv.id, { statut }).subscribe({
+      next: (updated) => {
+        this.realRdv.update((list) => list.map((r) => (r.id === rdv.id ? updated : r)));
+        this.notifications.success(
+          statut === 'CONFIRME' ? `Rendez-vous ${rdv.id} confirmé.` : `Rendez-vous ${rdv.id} annulé.`
+        );
+      },
+      error: (err) => {
+        this.notifications.error(err.error?.message || 'Erreur lors de la mise à jour du rendez-vous.');
+      },
+    });
   }
 
   toggleDispo(id: string): void {
