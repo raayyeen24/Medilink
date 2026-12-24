@@ -1,0 +1,33 @@
+import enum
+from sqlalchemy import Column, Integer, String, Table, ForeignKey, Enum
+from sqlalchemy.orm import relationship
+from app.config.database import Base
+
+class RoleEnum(str, enum.Enum):
+    PATIENT = "PATIENT"
+    MEDECIN = "MEDECIN"
+    ADMIN = "ADMIN"
+
+utilisateur_roles = Table(
+    "utilisateur_roles",
+    Base.metadata,
+    Column("utilisateur_id", Integer, ForeignKey("utilisateurs.id", ondelete="CASCADE"), primary_key=True),
+    Column("role_id", Integer, ForeignKey("roles.id", ondelete="CASCADE"), primary_key=True),
+)
+
+class Role(Base):
+    __tablename__ = "roles"
+
+    id = Column(Integer, primary_key=True, index=True)
+    nom = Column(Enum(RoleEnum), unique=True, nullable=False)
+
+class Utilisateur(Base):
+    __tablename__ = "utilisateurs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    nom = Column(String, nullable=False)
+    email = Column(String, unique=True, index=True, nullable=False)
+    mot_de_passe_hash = Column(String, nullable=False)
+    telephone = Column(String, nullable=True)
+
+    roles = relationship("Role", secondary=utilisateur_roles, lazy="joined")
