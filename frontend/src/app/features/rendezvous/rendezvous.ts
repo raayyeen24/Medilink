@@ -12,7 +12,8 @@ import { PageHeader } from '../../shared/components/page-header/page-header';
 import { SearchBar } from '../../shared/components/search-bar/search-bar';
 import { StatCard } from '../../shared/components/stat-card/stat-card';
 import { StatusBadge } from '../../shared/components/status-badge/status-badge';
-import { DisponibilitePraticien, IndisponibilitePraticien, MedecinPublic, RendezVous, SlotsDayResponse, StatutRendezVous, TypeConsultation } from '../../shared/models';
+import { CnamConfig, DisponibilitePraticien, IndisponibilitePraticien, MedecinPublic, RendezVous, SlotsDayResponse, StatutRendezVous, TarifPraticien, TypeConsultation } from '../../shared/models';
+import { FacturationService } from '../facturation/facturation.service';
 import { IdentiteService } from '../identite/identite.service';
 import { CreneauOccupe, RendezvousService } from './rendezvous.service';
 
@@ -218,6 +219,22 @@ import { CreneauOccupe, RendezvousService } from './rendezvous.service';
                 <div class="med-meta">
                   <div><app-icon name="building" [size]="14" /> <span>{{ m.cabinetNom || 'Cabinet non renseigné' }}</span></div>
                   <div><app-icon name="phone" [size]="14" /> <span>{{ m.telephone || 'Téléphone non renseigné' }}</span></div>
+                  <div class="med-tarif-row">
+                    <app-icon name="tag" [size]="14" />
+                    @if (loadingTarifsFor(m.id)) {
+                      <span class="text-xs text-muted">Chargement des tarifs...</span>
+                    } @else if (tarifsFor(m.id).length === 0) {
+                      <span class="text-xs text-muted">Tarif non renseigné</span>
+                    } @else {
+                      <div class="med-tarif-chips">
+                        @for (t of tarifsFor(m.id); track t.id) {
+                          <span class="tarif-chip" [title]="t.nom + ' (' + formatTtc(t) + ' TND TTC)'">
+                            {{ typeLabel(t.typeConsultation) }} : <strong>{{ formatTtc(t) }} TND</strong>
+                          </span>
+                        }
+                      </div>
+                    }
+                  </div>
                 </div>
                 <button type="button" class="btn btn-primary btn-sm w-full" (click)="openBooking(m)">
                   <app-icon name="calendar" [size]="15" />
@@ -475,6 +492,40 @@ import { CreneauOccupe, RendezvousService } from './rendezvous.service';
                       </div>
                     </div>
                   </div>
+                  <div class="form-field full">
+                    <div class="tarif-summary-box">
+                      <div class="flex items-center justify-between gap-2 mb-1">
+                        <strong class="text-sm" style="color:var(--ml-navy)">
+                          <app-icon name="tag" [size]="14" /> Tarif de la consultation ({{ typeLabel(form.controls.type.value) }})
+                        </strong>
+                        @if (matchingBookingTarif(); as mt) {
+                          <span class="tarif-total-pill">{{ formatTtc(mt) }} TND TTC</span>
+                        } @else if (loadingTarifsFor(doc.id)) {
+                          <span class="text-xs text-muted">Chargement...</span>
+                        } @else {
+                          <span class="text-xs text-muted">Tarif non renseigné</span>
+                        }
+                      </div>
+                      @if (matchingBookingTarif(); as mt) {
+                        <div class="text-xs text-secondary">
+                          {{ mt.nom }} — HT : {{ mt.montantHT.toFixed(2) }} TND · TVA : {{ mt.tva }}% · Total TTC : <strong>{{ formatTtc(mt) }} TND</strong>
+                        </div>
+                        @if (cnamConfig(); as cfg) {
+                          @if (cfg.tauxRemboursement > 0) {
+                            <div class="tarif-cnam-note">
+                              Si affilié CNAM (taux configuré : <strong>{{ cfg.tauxRemboursement.toFixed(2) }}%</strong>) :
+                              part CNAM estimée <strong>{{ estimateCnam(mt, cfg.tauxRemboursement) }} TND</strong> ·
+                              reste patient estimé <strong>{{ estimatePatient(mt, cfg.tauxRemboursement) }} TND</strong>
+                            </div>
+                          }
+                        }
+                      } @else if (!loadingTarifsFor(doc.id)) {
+                        <div class="text-xs text-muted">
+                          Ce médecin n’a pas encore renseigné de tarif actif pour ce type de consultation.
+                        </div>
+                      }
+                    </div>
+                  </div>
                 }
 
                 <div class="form-field">
@@ -619,6 +670,12 @@ import { CreneauOccupe, RendezvousService } from './rendezvous.service';
     .med-head { display: flex; align-items: center; gap: 10px; }
     .med-meta { display: flex; flex-direction: column; gap: 6px; font-size: 0.82rem; color: var(--ml-text-secondary); }
     .med-meta > div { display: flex; align-items: center; gap: 6px; }
+    .med-tarif-row { align-items: flex-start !important; }
+    .med-tarif-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+    .tarif-chip { font-size: 0.72rem; padding: 2px 7px; border-radius: 6px; background: #eefbf9; color: #0f766e; border: 1px solid #cceee9; }
+    .tarif-summary-box { padding: 10px 12px; border-radius: 10px; border: 1px solid #cceee9; background: #f4fcfa; }
+    .tarif-total-pill { font-size: 0.82rem; font-weight: 700; color: #0f766e; background: #dcf7f3; padding: 2px 9px; border-radius: 99px; }
+    .tarif-cnam-note { margin-top: 4px; font-size: 0.74rem; color: #4c3fb5; }
     .booking-filter-bar { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
     .selected-doc-card {
       padding: 10px 12px; border-radius: 10px; border: 1px solid var(--ml-turquoise);
@@ -696,6 +753,7 @@ export class Rendezvous implements OnInit {
   private readonly demo = inject(DemoDataService);
   private readonly identiteApi = inject(IdentiteService);
   private readonly rdvApi = inject(RendezvousService);
+  private readonly facturationApi = inject(FacturationService);
   private readonly notifications = inject(NotificationService);
   private readonly route = inject(ActivatedRoute);
   private readonly fb = inject(FormBuilder);
@@ -719,6 +777,11 @@ export class Rendezvous implements OnInit {
   readonly errorMedecins = signal('');
   readonly medecinSearch = signal('');
   readonly specialiteFilter = signal('');
+
+  // Tarifs publics par médecin (facturation-service)
+  readonly tarifsByMedecin = signal<Record<number, TarifPraticien[]>>({});
+  readonly loadingTarifsMap = signal<Record<number, boolean>>({});
+  readonly cnamConfig = signal<CnamConfig | null>(null);
 
   // Disponibilités réelles
   readonly dispoMedecinId = signal<number>(0);
@@ -793,6 +856,15 @@ export class Rendezvous implements OnInit {
     return this.medecins().find((m) => m.id === id) ?? null;
   });
 
+  readonly matchingBookingTarif = computed<TarifPraticien | null>(() => {
+    const doc = this.selectedBookingMedecin();
+    if (!doc) return null;
+    const list = this.tarifsFor(doc.id);
+    if (list.length === 0) return null;
+    const selectedType = this.form.controls.type.value;
+    return list.find((t) => (t.typeConsultation || '').toUpperCase() === selectedType) ?? null;
+  });
+
   readonly filteredRdv = computed(() => {
     const q = this.search().toLowerCase().trim();
     const st = this.statutFilter();
@@ -856,6 +928,10 @@ export class Rendezvous implements OnInit {
     this.loadMedecins();
     if (!this.auth.isDemoMode()) {
       this.loadRendezVous();
+      this.facturationApi.getCnamConfig().subscribe({
+        next: (cfg) => this.cnamConfig.set(cfg),
+        error: () => {},
+      });
     }
   }
 
@@ -877,6 +953,11 @@ export class Rendezvous implements OnInit {
               ? this.auth.currentUser()!.id
               : list[0].id;
           this.onDispoMedecinChange(defaultDocId);
+        }
+        if (!this.auth.isDemoMode()) {
+          for (const m of list) {
+            this.loadTarifsForMedecin(m.id);
+          }
         }
       },
       error: (err) => {
@@ -917,6 +998,52 @@ export class Rendezvous implements OnInit {
         );
       },
     });
+  }
+
+  loadTarifsForMedecin(medId: number): void {
+    if (!medId || this.loadingTarifsMap()[medId] || this.tarifsByMedecin()[medId] !== undefined) return;
+    this.loadingTarifsMap.update((m) => ({ ...m, [medId]: true }));
+    this.facturationApi.listTarifsByPraticien(medId).subscribe({
+      next: (list) => {
+        this.tarifsByMedecin.update((m) => ({ ...m, [medId]: list.filter((t) => t.actif !== false) }));
+        this.loadingTarifsMap.update((m) => ({ ...m, [medId]: false }));
+      },
+      error: () => {
+        this.tarifsByMedecin.update((m) => ({ ...m, [medId]: [] }));
+        this.loadingTarifsMap.update((m) => ({ ...m, [medId]: false }));
+      },
+    });
+  }
+
+  tarifsFor(medId: number): TarifPraticien[] {
+    return this.tarifsByMedecin()[medId] ?? [];
+  }
+
+  loadingTarifsFor(medId: number): boolean {
+    return !!this.loadingTarifsMap()[medId];
+  }
+
+  formatTtc(t: TarifPraticien): string {
+    return (t.montantHT * (1 + (t.tva ?? 0) / 100)).toFixed(2);
+  }
+
+  estimateCnam(t: TarifPraticien, rate: number): string {
+    const ttc = t.montantHT * (1 + (t.tva ?? 0) / 100);
+    return ((ttc * rate) / 100).toFixed(2);
+  }
+
+  estimatePatient(t: TarifPraticien, rate: number): string {
+    const ttc = t.montantHT * (1 + (t.tva ?? 0) / 100);
+    const cnam = (ttc * rate) / 100;
+    return Math.max(0, ttc - cnam).toFixed(2);
+  }
+
+  typeLabel(type?: string | null): string {
+    const t = (type || '').toUpperCase();
+    if (t === 'CABINET') return 'Cabinet';
+    if (t === 'TELECONSULTATION') return 'Téléconsultation';
+    if (t === 'DOMICILE') return 'Domicile';
+    return type || 'Consultation';
   }
 
   formatMedecinName(m: MedecinPublic): string {

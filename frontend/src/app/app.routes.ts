@@ -107,7 +107,28 @@ export const routes: Routes = [
           },
           {
             path: 'dossiers',
-            loadComponent: () => import('./features/dossier/dossier').then((m) => m.Dossier),
+            children: [
+              {
+                path: '',
+                loadComponent: () => import('./features/dossier/dossier').then((m) => m.Dossier),
+              },
+              {
+                path: 'timeline',
+                loadComponent: () => import('./features/dossier/dossier-timeline/dossier-timeline').then((m) => m.DossierTimeline),
+              },
+              {
+                path: 'analyses',
+                loadComponent: () => import('./features/dossier/dossier-analyses/dossier-analyses').then((m) => m.DossierAnalyses),
+              },
+              {
+                path: 'ocr',
+                loadComponent: () => import('./features/dossier/dossier-ocr/dossier-ocr').then((m) => m.DossierOcr),
+              },
+            ],
+          },
+          {
+            path: 'qr-scan',
+            loadComponent: () => import('./features/dossier/dossier-qr/dossier-qr').then((m) => m.DossierQr),
           },
           {
             path: 'cabinet',
@@ -147,6 +168,8 @@ export const routes: Routes = [
       },
       {
         path: 'consultations',
+        canActivate: [roleGuard],
+        data: { roles: ['PATIENT', 'ADMIN'] },
         loadComponent: () =>
           import('./features/patient/patient-consultations/patient-consultations').then(
             (m) => m.PatientConsultations
@@ -154,10 +177,43 @@ export const routes: Routes = [
       },
       {
         path: 'dossier',
-        loadComponent: () => import('./features/dossier/dossier').then((m) => m.Dossier),
+        canActivate: [roleGuard],
+        data: { roles: ['PATIENT', 'MEDECIN', 'ADMIN'] },
+        children: [
+          {
+            path: '',
+            loadComponent: () => import('./features/dossier/dossier').then((m) => m.Dossier),
+          },
+          {
+            path: 'timeline',
+            canActivate: [roleGuard],
+            data: { roles: ['PATIENT', 'MEDECIN'] },
+            loadComponent: () => import('./features/dossier/dossier-timeline/dossier-timeline').then((m) => m.DossierTimeline),
+          },
+          {
+            path: 'analyses',
+            canActivate: [roleGuard],
+            data: { roles: ['PATIENT', 'MEDECIN'] },
+            loadComponent: () => import('./features/dossier/dossier-analyses/dossier-analyses').then((m) => m.DossierAnalyses),
+          },
+          {
+            path: 'ocr',
+            canActivate: [roleGuard],
+            data: { roles: ['PATIENT', 'MEDECIN'] },
+            loadComponent: () => import('./features/dossier/dossier-ocr/dossier-ocr').then((m) => m.DossierOcr),
+          },
+          {
+            path: 'qr',
+            canActivate: [roleGuard],
+            data: { roles: ['PATIENT'] },
+            loadComponent: () => import('./features/dossier/dossier-qr/dossier-qr').then((m) => m.DossierQr),
+          },
+        ],
       },
       {
         path: 'facturation',
+        canActivate: [roleGuard],
+        data: { roles: ['PATIENT', 'MEDECIN', 'ADMIN'] },
         loadComponent: () => import('./features/facturation/facturation').then((m) => m.Facturation),
       },
       {

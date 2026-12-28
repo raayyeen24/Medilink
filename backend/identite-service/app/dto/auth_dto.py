@@ -96,7 +96,7 @@ class UserResponse(BaseModel):
     id: int
     nom: str
     prenom: Optional[str] = None
-    email: EmailStr
+    email: str
     telephone: Optional[str] = None
     specialite: Optional[str] = None
     cabinetNom: Optional[str] = None
@@ -133,7 +133,7 @@ class PatientSummaryResponse(BaseModel):
     id: int
     prenom: Optional[str] = None
     nom: str
-    email: EmailStr
+    email: str
     telephone: Optional[str] = None
     photoUrl: Optional[str] = None
     statut: str = "ACTIF"

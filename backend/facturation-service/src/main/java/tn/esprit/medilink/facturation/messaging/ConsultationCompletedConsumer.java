@@ -14,6 +14,8 @@ import tn.esprit.medilink.facturation.repository.FactureRepository;
 import tn.esprit.medilink.facturation.repository.ProcessedEventRepository;
 import tn.esprit.medilink.facturation.repository.TarifPraticienRepository;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
@@ -80,6 +82,9 @@ public class ConsultationCompletedConsumer {
         }
         double ttc = Math.round(ht * (1.0 + tva / 100.0) * 100.0) / 100.0;
 
+        BigDecimal ttcBd = BigDecimal.valueOf(ttc).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal zero = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+
         Facture facture = Facture.builder()
                 .patientId(patientId)
                 .patientNom(patientNom)
@@ -95,6 +100,13 @@ public class ConsultationCompletedConsumer {
                 .montantHT(Math.round(ht * 100.0) / 100.0)
                 .tva(tva)
                 .montantTTC(ttc)
+                .cnamAffilie(false)
+                .tauxCnam(zero)
+                .montantCnam(zero)
+                .montantPatient(ttcBd)
+                .montantPayePatient(zero)
+                .resteAPayerPatient(ttcBd)
+                .cnamStatut("NON_APPLICABLE")
                 .statut("EN_ATTENTE")
                 .lignes(List.of(new LigneFacture(motif, 1, Math.round(ht * 100.0) / 100.0)))
                 .build();

@@ -8,6 +8,8 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -75,9 +77,46 @@ public class Facture {
     @Column(nullable = false)
     private Double montantTTC;
 
-    @Pattern(regexp = "PAYEE|EN_ATTENTE|NON_PAYEE|EN_RETARD|ANNULEE", message = "Statut de facture invalide")
+    @Pattern(regexp = "PAYEE|PARTIELLEMENT_PAYEE|EN_ATTENTE|NON_PAYEE|EN_RETARD|ANNULEE", message = "Statut de facture invalide")
     @Column(nullable = false, length = 32)
     private String statut;
+
+    @Column(name = "cnam_affilie", nullable = false)
+    @Builder.Default
+    private Boolean cnamAffilie = false;
+
+    @DecimalMin(value = "0.00", message = "Le taux CNAM doit être >= 0%")
+    @DecimalMax(value = "100.00", message = "Le taux CNAM doit être <= 100%")
+    @Column(name = "taux_cnam", nullable = false, precision = 5, scale = 2)
+    @Builder.Default
+    private BigDecimal tauxCnam = BigDecimal.ZERO;
+
+    @Column(name = "montant_cnam", nullable = false, precision = 12, scale = 2)
+    @Builder.Default
+    private BigDecimal montantCnam = BigDecimal.ZERO;
+
+    @Column(name = "montant_patient", nullable = false, precision = 12, scale = 2)
+    @Builder.Default
+    private BigDecimal montantPatient = BigDecimal.ZERO;
+
+    @Column(name = "montant_paye_patient", nullable = false, precision = 12, scale = 2)
+    @Builder.Default
+    private BigDecimal montantPayePatient = BigDecimal.ZERO;
+
+    @Column(name = "reste_a_payer_patient", nullable = false, precision = 12, scale = 2)
+    @Builder.Default
+    private BigDecimal resteAPayerPatient = BigDecimal.ZERO;
+
+    @Pattern(regexp = "NON_APPLICABLE|EN_ATTENTE|CONFIRME|REJETE", message = "Statut CNAM invalide")
+    @Column(name = "cnam_statut", nullable = false, length = 32)
+    @Builder.Default
+    private String cnamStatut = "NON_APPLICABLE";
+
+    @Column(name = "cnam_reference_remboursement", length = 80)
+    private String cnamReferenceRemboursement;
+
+    @Column(name = "cnam_date_confirmation")
+    private LocalDate cnamDateConfirmation;
 
     @Valid
     @ElementCollection(fetch = FetchType.EAGER)
@@ -106,6 +145,29 @@ public class Facture {
         }
         if (this.tva == null) {
             this.tva = 19.0;
+        }
+        if (this.cnamAffilie == null) {
+            this.cnamAffilie = false;
+        }
+        if (this.tauxCnam == null) {
+            this.tauxCnam = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        }
+        if (this.montantCnam == null) {
+            this.montantCnam = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        }
+        if (this.montantPatient == null) {
+            this.montantPatient = this.montantTTC != null
+                    ? BigDecimal.valueOf(this.montantTTC).setScale(2, RoundingMode.HALF_UP)
+                    : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        }
+        if (this.montantPayePatient == null) {
+            this.montantPayePatient = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        }
+        if (this.resteAPayerPatient == null) {
+            this.resteAPayerPatient = this.montantPatient;
+        }
+        if (this.cnamStatut == null || this.cnamStatut.isBlank()) {
+            this.cnamStatut = "NON_APPLICABLE";
         }
     }
 }

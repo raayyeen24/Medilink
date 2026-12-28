@@ -1,5 +1,6 @@
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormBuilder, FormsModule, ReactiveFormsModule, Validators } from '@angular/forms';
+import { ActivatedRoute } from '@angular/router';
 import { AuthService } from '../../core/services/auth.service';
 import { DemoDataService } from '../../core/services/demo-data.service';
 import { NotificationService } from '../../core/services/notification.service';
@@ -259,6 +260,7 @@ export class Identite implements OnInit {
   private readonly demo = inject(DemoDataService);
   private readonly notifications = inject(NotificationService);
   private readonly fb = inject(FormBuilder);
+  private readonly route = inject(ActivatedRoute);
 
   readonly search = signal('');
   readonly roleFilter = signal('');
@@ -315,6 +317,11 @@ export class Identite implements OnInit {
   });
 
   ngOnInit(): void {
+    this.route.queryParamMap.subscribe((params) => {
+      const role = params.get('role');
+      this.roleFilter.set(role === 'MEDECIN' || role === 'PATIENT' || role === 'ADMIN' ? role : '');
+      this.page.set(1);
+    });
     this.loadUsers();
   }
 

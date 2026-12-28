@@ -185,6 +185,138 @@ export interface FichierMedical {
   dateUpload?: string | null;
 }
 
+export interface TimelineEvent {
+  id: string;
+  patientId: number;
+  date: string;
+  timestamp?: string | null;
+  type: string;
+  titre: string;
+  description?: string | null;
+  auteurId?: number | null;
+  referenceId?: string | null;
+  fichierId?: string | null;
+  source: string;
+  statut?: string | null;
+}
+
+export interface TimelinePage {
+  items: TimelineEvent[];
+  total: number;
+  page: number;
+  size: number;
+}
+
+export interface AnalyseMedicale {
+  id?: string;
+  patientId: number;
+  nomAnalyse: string;
+  categorie: string;
+  valeurNumerique?: number | null;
+  resultatTextuel?: string | null;
+  unite?: string | null;
+  valeurMinRef?: number | null;
+  valeurMaxRef?: number | null;
+  datePrelevement?: string | null;
+  laboratoire?: string | null;
+  medecinId?: number | null;
+  documentId?: string | null;
+  fichierId?: string | null;
+  statutValidation?: string;
+  horsReference?: boolean;
+  provenance?: string;
+}
+
+export interface AnalyseHistorique {
+  nomAnalyse: string;
+  unite?: string | null;
+  valeurMinRef?: number | null;
+  valeurMaxRef?: number | null;
+  derniereValeur?: number | null;
+  valeurPrecedente?: number | null;
+  variation?: number | null;
+  derniereDate?: string | null;
+  horsReference: boolean;
+  points: {
+    id: string;
+    date: string;
+    valeur?: number | null;
+    resultatTextuel?: string | null;
+    horsReference: boolean;
+    statutValidation?: string;
+    laboratoire?: string | null;
+    fichierId?: string | null;
+  }[];
+}
+
+export interface OcrAnalyseResponse {
+  fichierId: string;
+  nomFichier: string;
+  contentType: string;
+  ocrDisponible: boolean;
+  moteurOcr: string;
+  message: string;
+  texteExtrait: string;
+  categorieProposee: string;
+  dateDetectee?: string | null;
+  laboratoireDetecte?: string | null;
+  nomAnalyseDetecte?: string | null;
+  valeurDetectee?: number | null;
+  uniteDetectee?: string | null;
+  statutValidation: string;
+}
+
+export interface QrScanAudit {
+  id: string;
+  qrId?: string | null;
+  patientId?: number | null;
+  scannerUserId?: number | null;
+  scannerRole?: string | null;
+  scannerEmail?: string | null;
+  motif?: string | null;
+  accesUrgence: boolean;
+  autorise: boolean;
+  statutResultat: string;
+  timestamp: string;
+}
+
+export interface QrMedicalStatus {
+  id?: string;
+  patientId: number;
+  identifiantMedical: string;
+  statut: 'ACTIF' | 'REVOQUE';
+  dateCreation?: string | null;
+  dateExpiration?: string | null;
+  token?: string;
+  qrContent?: string;
+  groupeSanguin?: string | null;
+  groupeSanguinVerifie: boolean;
+  allergies: string[];
+  traitements: string[];
+  antecedents: string[];
+  contactUrgence?: string | null;
+  partagerGroupeSanguin: boolean;
+  partagerAllergies: boolean;
+  partagerTraitements: boolean;
+  partagerAntecedents: boolean;
+  partagerContactUrgence: boolean;
+  historiqueScans?: QrScanAudit[];
+}
+
+export interface QrVerificationResponse {
+  valide: boolean;
+  statut: string;
+  identifiantMedical?: string | null;
+  dateExpiration?: string | null;
+  accesUrgence: boolean;
+  groupeSanguin?: string | null;
+  allergies: string[];
+  traitements: string[];
+  antecedents: string[];
+  contactUrgence?: string | null;
+  message: string;
+}
+
 export interface Consultation {
   id: string;
   rendezVousId?: string | null;
@@ -218,7 +350,14 @@ export interface TarifPraticien {
   createdAt?: string;
 }
 
-export type StatutFacture = 'PAYEE' | 'EN_ATTENTE' | 'NON_PAYEE' | 'EN_RETARD' | 'ANNULEE';
+export type StatutFacture = 'PAYEE' | 'PARTIELLEMENT_PAYEE' | 'EN_ATTENTE' | 'NON_PAYEE' | 'EN_RETARD' | 'ANNULEE';
+export type StatutCnam = 'NON_APPLICABLE' | 'EN_ATTENTE' | 'CONFIRME' | 'REJETE';
+
+export interface CnamConfig {
+  tauxRemboursement: number;
+  updatedAt?: string | null;
+  updatedBy?: string | null;
+}
 
 export interface LigneFacture {
   libelle: string;
@@ -243,6 +382,15 @@ export interface Facture {
   montantHT: number;
   tva: number;
   montantTTC: number;
+  cnamAffilie?: boolean;
+  tauxCnam?: number;
+  montantCnam?: number;
+  montantPatient?: number;
+  montantPayePatient?: number;
+  resteAPayerPatient?: number;
+  cnamStatut?: StatutCnam;
+  cnamReferenceRemboursement?: string | null;
+  cnamDateConfirmation?: string | null;
   statut: StatutFacture;
   lignes: LigneFacture[];
   modePaiement?: string;

@@ -1,14 +1,64 @@
-import { Component, ElementRef, HostListener, inject, output, signal } from '@angular/core';
-import { Router, RouterLink } from '@angular/router';
+import { Component, ElementRef, HostListener, computed, inject, output, signal } from '@angular/core';
+import { Router, RouterLink, RouterLinkActive } from '@angular/router';
 import { AuthService } from '../../../core/services/auth.service';
 import { NotificationService } from '../../../core/services/notification.service';
 import { Icon } from '../../components/icon/icon';
 import { SearchBar } from '../../components/search-bar/search-bar';
 import { UserRole } from '../../models';
 
+interface TopNavLink {
+  label: string;
+  route: string;
+  icon: string;
+  children?: { label: string; route: string; icon: string }[];
+}
+
+const TOP_NAV_BY_ROLE: Record<UserRole, TopNavLink[]> = {
+  PATIENT: [
+    { label: 'Dashboard', route: '/dashboard', icon: 'dashboard' },
+    { label: 'Rendez-vous', route: '/rendezvous', icon: 'calendar' },
+    {
+      label: 'Dossier',
+      route: '/dossier',
+      icon: 'folder',
+      children: [
+        { label: 'Mon historique médical', route: '/dossier/timeline', icon: 'clock' },
+        { label: 'Mes analyses médicales', route: '/dossier/analyses', icon: 'activity' },
+        { label: 'Scanner un document (OCR)', route: '/dossier/ocr', icon: 'upload' },
+        { label: 'Mon QR Code médical', route: '/dossier/qr', icon: 'shield' },
+      ],
+    },
+    { label: 'Facturation', route: '/facturation', icon: 'receipt' },
+  ],
+  MEDECIN: [
+    { label: 'Dashboard', route: '/praticien/dashboard', icon: 'dashboard' },
+    { label: 'Rendez-vous', route: '/praticien/rendezvous', icon: 'calendar' },
+    {
+      label: 'Dossier',
+      route: '/praticien/dossiers',
+      icon: 'folder',
+      children: [
+        { label: 'Historique des dossiers', route: '/praticien/dossiers/timeline', icon: 'clock' },
+        { label: 'Analyses médicales', route: '/praticien/dossiers/analyses', icon: 'activity' },
+        { label: 'Scanner un document', route: '/praticien/dossiers/ocr', icon: 'upload' },
+        { label: 'Scanner QR médical', route: '/praticien/qr-scan', icon: 'shield' },
+      ],
+    },
+    { label: 'Facturation', route: '/praticien/factures', icon: 'receipt' },
+    { label: 'Tarifs', route: '/praticien/tarifs', icon: 'tag' },
+  ],
+  ADMIN: [
+    { label: 'Dashboard', route: '/dashboard', icon: 'dashboard' },
+    { label: 'Utilisateurs', route: '/identite', icon: 'users' },
+    { label: 'Rendez-vous', route: '/rendezvous', icon: 'calendar' },
+    { label: 'Facturation', route: '/facturation', icon: 'receipt' },
+    { label: 'Cabinets', route: '/cabinets', icon: 'building' },
+  ],
+};
+
 @Component({
   selector: 'app-navbar',
-  imports: [RouterLink, Icon, SearchBar],
+  imports: [RouterLink, RouterLinkActive, Icon, SearchBar],
   template: `
     <header class="topbar">
       <div class="topbar-left">
@@ -23,15 +73,46 @@ import { UserRole } from '../../models';
             (keydown.enter)="onGlobalSearch()"
           />
         </div>
+        <nav class="top-quick-nav" aria-label="Navigation rapide">
+          @for (link of quickLinks(); track link.route) {
+            @if (link.children?.length) {
+              <div class="dropdown-wrap">
+                <button
+                  type="button"
+                  class="top-nav-link"
+                  [class.active]="isTopDossierActive(link.route)"
+                  (click)="toggleDossierMenu()"
+                >
+                  <app-icon [name]="link.icon" [size]="15" />
+                  <span>{{ link.label }}</span>
+                  <app-icon name="chevron-down" [size]="13" />
+                </button>
+                @if (dossierMenuOpen()) {
+                  <div class="dropdown-panel top-dossier-panel">
+                    @for (sub of link.children; track sub.route) {
+                      <a [routerLink]="sub.route" routerLinkActive="active" class="top-dossier-item" (click)="closeAll()">
+                        <app-icon [name]="sub.icon" [size]="15" />
+                        <span>{{ sub.label }}</span>
+                      </a>
+                    }
+                  </div>
+                }
+              </div>
+            } @else {
+              <a [routerLink]="link.route" routerLinkActive="active" class="top-nav-link">
+                <app-icon [name]="link.icon" [size]="15" />
+                <span>{{ link.label }}</span>
+              </a>
+            }
+          }
+        </nav>
       </div>
 
       <div class="topbar-right">
-        @if (auth.activeRole() === 'MEDECIN') {
-          <span class="pro-badge">
-            <app-icon name="stethoscope" [size]="14" />
-            Praticien
-          </span>
-        }
+        <span class="pro-badge">
+          <app-icon [name]="auth.activeRole() === 'MEDECIN' ? 'stethoscope' : auth.activeRole() === 'ADMIN' ? 'shield' : 'user'" [size]="14" />
+          {{ auth.activeRoleLabel() }}
+        </span>
 
         @if (auth.isDemoMode()) {
           <div class="demo-role-switch" title="Changer le rôle en mode aperçu">
@@ -128,7 +209,16 @@ import { UserRole } from '../../models';
   styles: `
     .topbar{position:sticky;top:0;z-index:30;height:var(--ml-navbar-height);background:rgba(255,255,255,.94);backdrop-filter:blur(8px);border-bottom:1px solid var(--ml-border);padding:0 24px;display:flex;align-items:center;justify-content:space-between;gap:16px}
     .topbar-left{display:flex;align-items:center;gap:12px;flex:1;min-width:0}
-    .topbar-search{flex:1;max-width:420px}
+    .topbar-search{flex:1;max-width:340px;min-width:160px}
+    .top-quick-nav{display:flex;align-items:center;gap:4px;margin-left:8px;padding:4px;border-radius:12px;background:#10264b;box-shadow:0 4px 12px rgba(16,38,75,.16)}
+    .top-nav-link{display:inline-flex;align-items:center;gap:6px;padding:6px 11px;border-radius:8px;border:none;background:transparent;font:500 .82rem var(--ml-font-sans);color:#dce7f7;text-decoration:none;white-space:nowrap;cursor:pointer;transition:all var(--ml-transition)}
+    .top-nav-link:hover{background:rgba(255,255,255,.12);color:#fff;text-decoration:none}
+    .top-nav-link.active{background:#12b8b0;color:#fff;font-weight:600;box-shadow:0 2px 8px rgba(18,184,176,.35)}
+    .top-dossier-panel{left:0;right:auto;min-width:230px;padding:6px;display:flex;flex-direction:column;gap:2px}
+    .top-dossier-item{display:flex;align-items:center;gap:9px;padding:8px 10px;border-radius:8px;color:var(--ml-navy);font-size:.83rem;font-weight:500;text-decoration:none}
+    .top-dossier-item:hover{background:var(--ml-bg);text-decoration:none}
+    .top-dossier-item.active{background:var(--ml-turquoise-soft);color:var(--ml-turquoise-dark);font-weight:600}
+    @media(max-width:1280px){.top-quick-nav{display:none}}
     .topbar-right{display:flex;align-items:center;gap:10px;flex-shrink:0}
     .mobile-menu-btn{display:none}
     .pro-badge{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:var(--ml-turquoise-soft);color:var(--ml-turquoise-dark);font-size:.75rem;font-weight:700}
@@ -174,6 +264,8 @@ export class Navbar {
   readonly globalSearch = signal('');
   readonly notifOpen = signal(false);
   readonly profileOpen = signal(false);
+  readonly dossierMenuOpen = signal(false);
+  readonly quickLinks = computed(() => TOP_NAV_BY_ROLE[this.auth.activeRole()]);
 
   @HostListener('document:click', ['$event'])
   onDocumentClick(event: MouseEvent): void {
@@ -184,6 +276,7 @@ export class Navbar {
 
   toggleNotifs(): void {
     this.profileOpen.set(false);
+    this.dossierMenuOpen.set(false);
     if (!this.notifOpen() && !this.auth.isDemoMode()) {
       this.notifications.refreshInbox();
     }
@@ -192,12 +285,25 @@ export class Navbar {
 
   toggleProfile(): void {
     this.notifOpen.set(false);
+    this.dossierMenuOpen.set(false);
     this.profileOpen.update((v) => !v);
+  }
+
+  toggleDossierMenu(): void {
+    this.notifOpen.set(false);
+    this.profileOpen.set(false);
+    this.dossierMenuOpen.update((v) => !v);
+  }
+
+  isTopDossierActive(baseRoute: string): boolean {
+    const url = this.router.url.split('?')[0];
+    return url === baseRoute || url.startsWith(baseRoute + '/') || url.startsWith('/praticien/qr-scan');
   }
 
   closeAll(): void {
     this.notifOpen.set(false);
     this.profileOpen.set(false);
+    this.dossierMenuOpen.set(false);
   }
 
   switchRole(event: Event): void {

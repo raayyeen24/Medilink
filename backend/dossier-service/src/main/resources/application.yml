@@ -57,3 +57,7 @@ medilink:
     legacy-hs256-enabled: ${LEGACY_HS256_ENABLED:true}
   identite-service-url: ${IDENTITE_SERVICE_URL:http://localhost:8081}
   rendezvous-service-url: ${RENDEZVOUS_SERVICE_URL:http://RENDEZVOUS-SERVICE}
+  ocr:
+    enabled: ${OCR_ENABLED:true}
+    tesseract-path: ${TESSERACT_PATH:tesseract}
+    lang: ${TESSERACT_LANG:fra+eng}

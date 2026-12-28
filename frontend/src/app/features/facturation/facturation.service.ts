@@ -2,7 +2,7 @@ import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { API_ENDPOINTS } from '../../core/constants';
 import { ApiService } from '../../core/services/api.service';
-import { Facture, Paiement, TarifPraticien } from '../../shared/models';
+import { CnamConfig, Facture, Paiement, StatutCnam, TarifPraticien } from '../../shared/models';
 
 @Injectable({ providedIn: 'root' })
 export class FacturationService {
@@ -42,6 +42,22 @@ export class FacturationService {
 
   createPaiement(payload: Partial<Paiement>): Observable<Paiement> {
     return this.api.post<Paiement>(API_ENDPOINTS.facturation.paiements, payload);
+  }
+
+  // ---- Configuration & suivi CNAM ----
+  getCnamConfig(): Observable<CnamConfig> {
+    return this.api.get<CnamConfig>(API_ENDPOINTS.facturation.cnamConfig);
+  }
+
+  updateCnamConfig(tauxRemboursement: number): Observable<CnamConfig> {
+    return this.api.put<CnamConfig>(API_ENDPOINTS.facturation.cnamConfig, { tauxRemboursement });
+  }
+
+  updateCnamStatut(
+    factureId: string,
+    payload: { statut: Exclude<StatutCnam, 'NON_APPLICABLE'>; reference?: string; dateConfirmation?: string }
+  ): Observable<Facture> {
+    return this.api.patch<Facture>(`${API_ENDPOINTS.facturation.factures}/${factureId}/cnam`, payload);
   }
 
   // ---- Tarifs praticien ----
