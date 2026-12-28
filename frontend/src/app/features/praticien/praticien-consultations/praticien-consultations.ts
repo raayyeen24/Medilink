@@ -477,6 +477,7 @@ export class PraticienConsultations implements OnInit {
     this.saving.set(true);
     this.facApi
       .createFacture({
+        rendezVousId: c.rendezVousId ?? undefined,
         consultationId: c.id,
         tarifId,
         patientId: c.patientId,

@@ -30,7 +30,13 @@ def get_current_user_with_token(
     if not payload or "sub" not in payload:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Jeton JWT invalide ou expiré.")
 
-    user = user_repository.get_by_id(db, int(payload["sub"]))
+    sub = str(payload["sub"])
+    if sub.isdigit():
+        user = user_repository.get_by_id(db, int(sub))
+    else:
+        user = user_repository.get_by_keycloak_sub(db, sub)
+        if not user and payload.get("email"):
+            user = auth_service.sync_keycloak_user(db, payload)
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Utilisateur introuvable.")
     return user, credentials.credentials
@@ -136,6 +142,41 @@ def admin_delete_user(
     db: Session = Depends(get_db),
 ):
     auth_service.admin_delete_user(db, user_id, admin.id)
+
+
+@router.get("/users/by-keycloak/{keycloak_sub}", response_model=UserResponse)
+def get_by_keycloak_sub(
+    keycloak_sub: str,
+    current_user: Utilisateur = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    is_admin = any(r.nom == RoleEnum.ADMIN for r in current_user.roles)
+    if not is_admin and current_user.keycloak_sub != keycloak_sub:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Accès refusé aux informations d'un autre utilisateur.",
+        )
+    user = user_repository.get_by_keycloak_sub(db, keycloak_sub)
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Utilisateur Keycloak non lié.")
+    return auth_service.to_user_response(user)
+
+
+@router.post("/users/sync-keycloak", response_model=UserResponse)
+def sync_keycloak(
+    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
+    db: Session = Depends(get_db),
+):
+    payload = decode_access_token(credentials.credentials)
+    if not payload or "sub" not in payload:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Jeton Keycloak invalide ou expiré.")
+    if str(payload["sub"]).isdigit():
+        user = user_repository.get_by_id(db, int(payload["sub"]))
+        if not user:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Utilisateur introuvable.")
+        return auth_service.to_user_response(user)
+    user = auth_service.sync_keycloak_user(db, payload)
+    return auth_service.to_user_response(user)
 
 
 @router.get("/users/{user_id}/exists")

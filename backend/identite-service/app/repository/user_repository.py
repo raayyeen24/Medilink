@@ -7,6 +7,10 @@ def get_by_email(db: Session, email: str) -> Utilisateur | None:
     return db.query(Utilisateur).filter(Utilisateur.email == email).first()
 
 
+def get_by_keycloak_sub(db: Session, keycloak_sub: str) -> Utilisateur | None:
+    return db.query(Utilisateur).filter(Utilisateur.keycloak_sub == keycloak_sub).first()
+
+
 def get_by_id(db: Session, user_id: int) -> Utilisateur | None:
     return db.query(Utilisateur).filter(Utilisateur.id == user_id).first()
 

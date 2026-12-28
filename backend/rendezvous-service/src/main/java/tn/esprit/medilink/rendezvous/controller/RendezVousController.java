@@ -71,6 +71,24 @@ public class RendezVousController {
         return Map.of("authorized", service.isDossierAuthorized(principal, patientId));
     }
 
+    @GetMapping("/patient/{patientId}")
+    public List<RendezVous> listByPatient(
+            @PathVariable Long patientId,
+            HttpServletRequest httpRequest
+    ) {
+        JwtUserPrincipal principal = JwtAuthFilter.requirePrincipal(httpRequest);
+        return service.listByPatient(patientId, principal);
+    }
+
+    @GetMapping("/praticien/{praticienId}")
+    public List<RendezVous> listByPraticien(
+            @PathVariable Long praticienId,
+            HttpServletRequest httpRequest
+    ) {
+        JwtUserPrincipal principal = JwtAuthFilter.requirePrincipal(httpRequest);
+        return service.listByPraticien(praticienId, principal);
+    }
+
     @GetMapping("/{id}")
     public RendezVous getById(@PathVariable String id, HttpServletRequest httpRequest) {
         JwtUserPrincipal principal = JwtAuthFilter.requirePrincipal(httpRequest);
@@ -110,6 +128,12 @@ public class RendezVousController {
     public RendezVous terminer(@PathVariable String id, HttpServletRequest httpRequest) {
         JwtUserPrincipal principal = JwtAuthFilter.requireMedecinOrAdmin(httpRequest);
         return service.terminer(id, principal);
+    }
+
+    @PatchMapping("/{id}/annuler")
+    public RendezVous annuler(@PathVariable String id, HttpServletRequest httpRequest) {
+        JwtUserPrincipal principal = JwtAuthFilter.requirePrincipal(httpRequest);
+        return service.annuler(id, principal);
     }
 
     @DeleteMapping("/{id}")

@@ -69,7 +69,7 @@ public class CabinetService {
         cabinet.setNom(cabinet.getNom().trim());
         cabinet.setVille(cabinet.getVille().trim());
         cabinet.setAdresse(cabinet.getAdresse().trim());
-        if (principal.isMedecin() && cabinet.getProprietaireId() == null) {
+        if (principal.isMedecin() && !principal.isAdmin()) {
             cabinet.setProprietaireId(principal.userId());
         }
         return repository.save(cabinet);
@@ -98,7 +98,7 @@ public class CabinetService {
 
     private void assertCanModify(Cabinet cab, JwtUserPrincipal principal) {
         if (principal.isAdmin()) return;
-        if (principal.isMedecin() && principal.userId().equals(cab.getProprietaireId())) return;
+        if (principal.isMedecin() && principal.userId() != null && principal.userId().equals(cab.getProprietaireId())) return;
         throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Vous n'êtes pas autorisé à modifier ce cabinet.");
     }
 

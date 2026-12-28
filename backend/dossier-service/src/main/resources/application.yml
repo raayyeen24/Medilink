@@ -1,5 +1,6 @@
 server:
   port: 8085
+
 spring:
   application:
     name: dossier-service
@@ -9,8 +10,50 @@ spring:
       max-file-size: 10MB
       max-request-size: 10MB
   mongodb:            # Spring Boot 4
-    uri: mongodb://localhost:27017/dossiers_db
+    uri: ${MONGODB_URI:mongodb://localhost:27017/dossiers_db}
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:medilink}
+    password: ${RABBITMQ_PASSWORD:medilink}
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${KEYCLOAK_ISSUER_URI:http://localhost:8086/realms/medilink}
+          jwk-set-uri: ${KEYCLOAK_JWK_SET_URI:http://localhost:8086/realms/medilink/protocol/openid-connect/certs}
+  cloud:
+    openfeign:
+      client:
+        config:
+          default:
+            connect-timeout: 3000
+            read-timeout: 5000
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_URI:http://localhost:8761/eureka/}
+    register-with-eureka: true
+    fetch-registry: true
+  instance:
+    prefer-ip-address: true
+    instance-id: ${spring.application.name}:${server.port}
+    health-check-url-path: /actuator/health
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: when_authorized
+
 medilink:
   jwt:
     secret: ${JWT_SECRET:change-moi-avec-la-meme-cle-que-la-gateway-medilink}
-  rendezvous-service-url: ${RENDEZVOUS_SERVICE_URL:http://localhost:8082}
+  security:
+    legacy-hs256-enabled: ${LEGACY_HS256_ENABLED:true}
+  identite-service-url: ${IDENTITE_SERVICE_URL:http://localhost:8081}
+  rendezvous-service-url: ${RENDEZVOUS_SERVICE_URL:http://RENDEZVOUS-SERVICE}

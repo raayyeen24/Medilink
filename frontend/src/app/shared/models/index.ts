@@ -233,6 +233,7 @@ export interface Facture {
   patientNom: string;
   praticienNom: string;
   praticienId?: number;
+  rendezVousId?: string | null;
   consultationId?: string | null;
   tarifId?: string | null;
   cabinetNom?: string | null;

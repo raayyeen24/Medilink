@@ -12,7 +12,7 @@ import { PageHeader } from '../../shared/components/page-header/page-header';
 import { SearchBar } from '../../shared/components/search-bar/search-bar';
 import { StatCard } from '../../shared/components/stat-card/stat-card';
 import { StatusBadge } from '../../shared/components/status-badge/status-badge';
-import { MedecinPublic, RendezVous, SlotsDayResponse, StatutRendezVous, TypeConsultation } from '../../shared/models';
+import { DisponibilitePraticien, IndisponibilitePraticien, MedecinPublic, RendezVous, SlotsDayResponse, StatutRendezVous, TypeConsultation } from '../../shared/models';
 import { IdentiteService } from '../identite/identite.service';
 import { CreneauOccupe, RendezvousService } from './rendezvous.service';
 
@@ -141,6 +141,11 @@ import { CreneauOccupe, RendezvousService } from './rendezvous.service';
                     <button type="button" class="btn btn-ghost btn-icon btn-sm" (click)="selectedRdv.set(rdv)" title="Voir les détails">
                       <app-icon name="eye" [size]="16" />
                     </button>
+                    @if (canEdit(rdv)) {
+                      <button type="button" class="btn btn-ghost btn-icon btn-sm" (click)="openEdit(rdv)" title="Modifier">
+                        <app-icon name="edit" [size]="16" />
+                      </button>
+                    }
                     @if (canDecide(rdv)) {
                       <button
                         type="button"
@@ -226,15 +231,23 @@ import { CreneauOccupe, RendezvousService } from './rendezvous.service';
 
       @if (activeTab() === 'calendrier') {
         <div class="cal-head">
-          <h3>Décembre 2026</h3>
+          <div class="flex items-center gap-2">
+            <button type="button" class="btn btn-secondary btn-sm" (click)="shiftCalMonth(-1)">
+              <app-icon name="chevron-left" [size]="15" />
+            </button>
+            <h3 style="text-transform:capitalize">{{ calTitle() }}</h3>
+            <button type="button" class="btn btn-secondary btn-sm" (click)="shiftCalMonth(1)">
+              <app-icon name="chevron-right" [size]="15" />
+            </button>
+          </div>
           <span class="text-sm text-muted">{{ allRdv().length }} rendez-vous planifiés</span>
         </div>
         <div class="cal-grid">
           @for (d of weekDays; track d) {
             <div class="cal-dow">{{ d }}</div>
           }
-          @for (cell of calendarDays(); track cell.date) {
-            <div class="cal-cell" [class.empty]="!cell.day" [class.today]="cell.date === '2026-12-24'">
+          @for (cell of calendarDays(); track cell.key) {
+            <div class="cal-cell" [class.empty]="!cell.day" [class.today]="cell.date === todayIso">
               @if (cell.day) {
                 <div class="cal-num">{{ cell.day }}</div>
                 <div class="cal-events">
@@ -254,27 +267,52 @@ import { CreneauOccupe, RendezvousService } from './rendezvous.service';
         <div class="flex items-center justify-between mb-3 flex-wrap gap-2">
           <div>
             <h3>Créneaux hebdomadaires du praticien</h3>
-            <p class="text-sm text-muted">Activez ou désactivez les plages horaires ouvertes à la réservation.</p>
+            <p class="text-sm text-muted">
+              {{ auth.isDemoMode() ? 'Mode aperçu : activez ou désactivez les plages horaires.' : 'Consultez les horaires réels de consultation du médecin sélectionné.' }}
+            </p>
           </div>
-        </div>
-        <div class="grid grid-3">
-          @for (d of disponibilites(); track d.id) {
-            <div class="dispo-card" [class.inactive]="!d.actif">
-              <div class="flex items-center justify-between">
-                <strong>{{ d.jourSemaine }}</strong>
-                <label class="switch">
-                  <input type="checkbox" [checked]="d.actif" (change)="toggleDispo(d.id)" />
-                  <span>{{ d.actif ? 'Actif' : 'Inactif' }}</span>
-                </label>
-              </div>
-              <div class="dispo-hours">
-                <app-icon name="clock" [size]="15" />
-                {{ d.debut }} — {{ d.fin }}
-              </div>
-              <app-status-badge [status]="d.type" [dot]="false" />
-            </div>
+          @if (!auth.isDemoMode() && medecins().length > 0) {
+            <select
+              class="filter-select"
+              [ngModel]="dispoMedecinId()"
+              (ngModelChange)="onDispoMedecinChange($event)"
+              aria-label="Choisir un médecin"
+            >
+              @for (m of medecins(); track m.id) {
+                <option [ngValue]="m.id">{{ formatMedecinName(m) }} — {{ m.specialite || 'Médecine générale' }}</option>
+              }
+            </select>
           }
         </div>
+        @if (loadingDispos()) {
+          <div class="state-box"><span class="spinner"></span><span>Chargement des disponibilités...</span></div>
+        } @else {
+          <div class="grid grid-3">
+            @for (d of displayedDisponibilites(); track d.jourSemaine) {
+              <div class="dispo-card" [class.inactive]="!d.actif">
+                <div class="flex items-center justify-between">
+                  <strong>{{ d.jourSemaine }}</strong>
+                  @if (auth.isDemoMode()) {
+                    <label class="switch">
+                      <input type="checkbox" [checked]="d.actif" (change)="toggleDispo(d.id)" />
+                      <span>{{ d.actif ? 'Actif' : 'Inactif' }}</span>
+                    </label>
+                  } @else {
+                    <app-status-badge [status]="d.actif ? 'ACTIF' : 'INACTIF'" [dot]="false" />
+                  }
+                </div>
+                <div class="dispo-hours">
+                  <app-icon name="clock" [size]="15" />
+                  {{ d.actif ? d.debut + ' — ' + d.fin : 'Fermé' }}
+                  @if (d.actif && d.pauseDebut && d.pauseFin) {
+                    <span class="text-xs text-muted">(pause {{ d.pauseDebut }}–{{ d.pauseFin }})</span>
+                  }
+                </div>
+                <app-status-badge [status]="d.type" [dot]="false" />
+              </div>
+            }
+          </div>
+        }
       }
     </div>
 
@@ -341,13 +379,13 @@ import { CreneauOccupe, RendezvousService } from './rendezvous.service';
       </div>
     }
 
-    <!-- Réservation -->
+    <!-- Réservation / Modification -->
     @if (bookingOpen()) {
-      <div class="modal-backdrop" (click)="bookingOpen.set(false)">
+      <div class="modal-backdrop" (click)="closeBooking()">
         <div class="modal-panel modal-lg" (click)="$event.stopPropagation()">
           <div class="modal-header">
-            <h3>Réserver un rendez-vous</h3>
-            <button type="button" class="btn btn-ghost btn-icon btn-sm" (click)="bookingOpen.set(false)">
+            <h3>{{ editingRdv() ? 'Modifier le rendez-vous ' + editingRdv()!.id : 'Réserver un rendez-vous' }}</h3>
+            <button type="button" class="btn btn-ghost btn-icon btn-sm" (click)="closeBooking()">
               <app-icon name="x" [size]="18" />
             </button>
           </div>
@@ -544,10 +582,10 @@ import { CreneauOccupe, RendezvousService } from './rendezvous.service';
               </div>
             </div>
             <div class="modal-footer">
-              <button type="button" class="btn btn-secondary" (click)="bookingOpen.set(false)" [disabled]="submitting()">Annuler</button>
+              <button type="button" class="btn btn-secondary" (click)="closeBooking()" [disabled]="submitting()">Annuler</button>
               <button type="submit" class="btn btn-primary" [disabled]="submitting() || medecins().length === 0 || form.invalid">
                 @if (submitting()) { <span class="spinner spinner-sm"></span> }
-                Confirmer la réservation
+                {{ editingRdv() ? 'Enregistrer les modifications' : 'Confirmer la réservation' }}
               </button>
             </div>
           </form>
@@ -654,7 +692,7 @@ import { CreneauOccupe, RendezvousService } from './rendezvous.service';
   `,
 })
 export class Rendezvous implements OnInit {
-  private readonly auth = inject(AuthService);
+  readonly auth = inject(AuthService);
   private readonly demo = inject(DemoDataService);
   private readonly identiteApi = inject(IdentiteService);
   private readonly rdvApi = inject(RendezvousService);
@@ -662,6 +700,8 @@ export class Rendezvous implements OnInit {
   private readonly route = inject(ActivatedRoute);
   private readonly fb = inject(FormBuilder);
 
+  readonly todayIso = new Date().toISOString().slice(0, 10);
+  readonly calAnchor = signal(new Date());
   readonly activeTab = signal<'liste' | 'medecins' | 'calendrier' | 'disponibilites'>('liste');
   readonly search = signal('');
   readonly statutFilter = signal('');
@@ -671,6 +711,7 @@ export class Rendezvous implements OnInit {
   readonly refuseTarget = signal<RendezVous | null>(null);
   readonly decidingId = signal<string | null>(null);
   readonly bookingOpen = signal(false);
+  readonly editingRdv = signal<RendezVous | null>(null);
 
   // Médecins réels (identite-service)
   readonly medecins = signal<MedecinPublic[]>([]);
@@ -678,6 +719,11 @@ export class Rendezvous implements OnInit {
   readonly errorMedecins = signal('');
   readonly medecinSearch = signal('');
   readonly specialiteFilter = signal('');
+
+  // Disponibilités réelles
+  readonly dispoMedecinId = signal<number>(0);
+  readonly realDisponibilites = signal<DisponibilitePraticien[]>([]);
+  readonly loadingDispos = signal(false);
 
   // Rendez-vous réels (rendezvous-service)
   readonly realRdv = signal<RendezVous[]>([]);
@@ -693,8 +739,13 @@ export class Rendezvous implements OnInit {
   readonly allRdv = computed(() =>
     this.auth.isDemoMode() ? this.demo.rendezvous() : this.realRdv()
   );
-  readonly disponibilites = this.demo.disponibilites;
+  readonly displayedDisponibilites = computed(() =>
+    this.auth.isDemoMode() ? this.demo.disponibilites() : this.realDisponibilites()
+  );
   readonly weekDays = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'];
+  readonly calTitle = computed(() =>
+    this.calAnchor().toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' })
+  );
 
   readonly availableSpecialites = computed(() => {
     const set = new Set<string>();
@@ -765,12 +816,20 @@ export class Rendezvous implements OnInit {
   });
 
   readonly calendarDays = computed(() => {
-    const cells: { day: number; date: string; events: RendezVous[] }[] = [
-      { day: 0, date: 'pad-0', events: [] },
-    ];
-    for (let d = 1; d <= 31; d++) {
-      const date = `2026-12-${String(d).padStart(2, '0')}`;
+    const anchor = this.calAnchor();
+    const year = anchor.getFullYear();
+    const month = anchor.getMonth();
+    const first = new Date(year, month, 1);
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const offset = first.getDay() === 0 ? 6 : first.getDay() - 1;
+    const cells: { key: string; day: number; date: string; events: RendezVous[] }[] = [];
+    for (let i = 0; i < offset; i++) {
+      cells.push({ key: `pad-${i}`, day: 0, date: '', events: [] });
+    }
+    for (let d = 1; d <= daysInMonth; d++) {
+      const date = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
       cells.push({
+        key: date,
         day: d,
         date,
         events: this.allRdv().filter((r) => r.date === date),
@@ -778,6 +837,12 @@ export class Rendezvous implements OnInit {
     }
     return cells;
   });
+
+  shiftCalMonth(delta: number): void {
+    const d = new Date(this.calAnchor());
+    d.setMonth(d.getMonth() + delta);
+    this.calAnchor.set(d);
+  }
 
   constructor() {
     const qp = this.route.snapshot.queryParamMap;
@@ -805,6 +870,13 @@ export class Rendezvous implements OnInit {
         if ((!currentId || !list.some((m) => m.id === currentId)) && list.length > 0) {
           this.form.patchValue({ praticienId: list[0].id });
           this.onPraticienOrDateChange();
+        }
+        if (!this.auth.isDemoMode() && list.length > 0 && !this.dispoMedecinId()) {
+          const defaultDocId =
+            this.auth.activeRole() === 'MEDECIN' && this.auth.currentUser()?.id
+              ? this.auth.currentUser()!.id
+              : list[0].id;
+          this.onDispoMedecinChange(defaultDocId);
         }
       },
       error: (err) => {
@@ -862,12 +934,36 @@ export class Rendezvous implements OnInit {
     return this.allRdv().filter((r) => r.statut === s).length;
   }
 
+  onDispoMedecinChange(medId: number): void {
+    const id = Number(medId);
+    if (!id) return;
+    this.dispoMedecinId.set(id);
+    if (this.auth.isDemoMode()) return;
+    this.loadingDispos.set(true);
+    this.rdvApi.getPraticienDisponibilites(id).subscribe({
+      next: (res) => {
+        this.realDisponibilites.set(res.regles);
+        this.loadingDispos.set(false);
+      },
+      error: () => {
+        this.realDisponibilites.set([]);
+        this.loadingDispos.set(false);
+      },
+    });
+  }
+
   openBooking(preselected?: MedecinPublic): void {
+    this.editingRdv.set(null);
     this.bookingError.set('');
+    this.form.controls.praticienId.enable();
     const firstId = preselected?.id ?? this.filteredMedecins()[0]?.id ?? this.medecins()[0]?.id ?? 0;
     this.form.patchValue({
       patientNom: this.auth.displayName(),
       praticienId: firstId,
+      date: this.todayIso,
+      heure: '10:00',
+      dureeMinutes: 30,
+      type: 'CABINET',
       motif: '',
       adresseDomicile: '',
     });
@@ -875,6 +971,32 @@ export class Rendezvous implements OnInit {
     this.bookingLng.set(null);
     this.bookingOpen.set(true);
     this.onPraticienOrDateChange();
+  }
+
+  openEdit(rdv: RendezVous): void {
+    this.editingRdv.set(rdv);
+    this.bookingError.set('');
+    this.form.patchValue({
+      patientNom: rdv.patientNom,
+      praticienId: rdv.praticienId,
+      date: rdv.date,
+      heure: rdv.heure,
+      dureeMinutes: rdv.dureeMinutes,
+      type: rdv.type,
+      adresseDomicile: rdv.adresseDomicile ?? '',
+      motif: rdv.motif,
+    });
+    this.form.controls.praticienId.disable();
+    this.bookingLat.set(rdv.latitude ?? null);
+    this.bookingLng.set(rdv.longitude ?? null);
+    this.bookingOpen.set(true);
+    this.onPraticienOrDateChange();
+  }
+
+  closeBooking(): void {
+    this.form.controls.praticienId.enable();
+    this.editingRdv.set(null);
+    this.bookingOpen.set(false);
   }
 
   onAddressPicked(sel: AddressSelection): void {
@@ -923,14 +1045,45 @@ export class Rendezvous implements OnInit {
     }
 
     const v = this.form.getRawValue();
-    const doc = this.medecins().find((m) => m.id === Number(v.praticienId));
-    if (!doc) {
-      this.bookingError.set('Veuillez sélectionner un médecin inscrit.');
+    const editing = this.editingRdv();
+    if (v.type === 'DOMICILE' && !v.adresseDomicile.trim()) {
+      this.bookingError.set('Veuillez renseigner une adresse pour la consultation à domicile.');
       return;
     }
 
-    if (v.type === 'DOMICILE' && !v.adresseDomicile.trim()) {
-      this.bookingError.set('Veuillez renseigner une adresse pour la consultation à domicile.');
+    if (editing) {
+      this.submitting.set(true);
+      this.rdvApi
+        .update(editing.id, {
+          date: v.date,
+          heure: v.heure,
+          dureeMinutes: Number(v.dureeMinutes),
+          type: v.type,
+          motif: v.motif.trim(),
+          adresseDomicile: v.type === 'DOMICILE' ? v.adresseDomicile.trim() : undefined,
+          latitude: v.type === 'DOMICILE' ? (this.bookingLat() ?? undefined) : undefined,
+          longitude: v.type === 'DOMICILE' ? (this.bookingLng() ?? undefined) : undefined,
+        })
+        .subscribe({
+          next: (updated) => {
+            this.submitting.set(false);
+            this.realRdv.update((list) => list.map((r) => (r.id === updated.id ? updated : r)));
+            this.closeBooking();
+            this.notifications.success(`Rendez-vous ${updated.id} modifié.`);
+          },
+          error: (err) => {
+            this.submitting.set(false);
+            this.bookingError.set(
+              err.error?.message || err.error?.detail || 'Impossible de modifier le rendez-vous.'
+            );
+          },
+        });
+      return;
+    }
+
+    const doc = this.medecins().find((m) => m.id === Number(v.praticienId));
+    if (!doc) {
+      this.bookingError.set('Veuillez sélectionner un médecin inscrit.');
       return;
     }
 
@@ -957,7 +1110,7 @@ export class Rendezvous implements OnInit {
       next: (created) => {
         this.submitting.set(false);
         this.realRdv.update((list) => [created, ...list]);
-        this.bookingOpen.set(false);
+        this.closeBooking();
         this.notifications.success(`Rendez-vous ${created.id} enregistré avec ${created.praticienNom}.`);
       },
       error: (err) => {
@@ -967,6 +1120,13 @@ export class Rendezvous implements OnInit {
         );
       },
     });
+  }
+
+  canEdit(rdv: RendezVous): boolean {
+    if (rdv.statut !== 'EN_ATTENTE') return false;
+    const user = this.auth.currentUser();
+    const role = this.auth.activeRole();
+    return role === 'ADMIN' || (role === 'PATIENT' && user?.id === rdv.patientId);
   }
 
   canDecide(rdv: RendezVous): boolean {
@@ -1058,7 +1218,8 @@ export class Rendezvous implements OnInit {
       return;
     }
 
-    this.rdvApi.update(rdv.id, { statut }).subscribe({
+    const req$ = statut === 'ANNULE' ? this.rdvApi.annuler(rdv.id) : this.rdvApi.update(rdv.id, { statut });
+    req$.subscribe({
       next: (updated) => {
         this.realRdv.update((list) => list.map((r) => (r.id === rdv.id ? updated : r)));
         this.notifications.success(

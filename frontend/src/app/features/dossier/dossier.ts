@@ -578,10 +578,17 @@ export class Dossier implements OnDestroy {
   readonly totalSize = computed(() => this.fichiers().reduce((s, f) => s + f.tailleOctets, 0));
 
   readonly patientLabel = computed(() => {
-    const authPt = this.authorizedPatients().find((p) => p.patientId === this.patientId());
+    const pid = this.patientId();
+    const authPt = this.authorizedPatients().find((p) => p.patientId === pid);
     if (authPt) return authPt.patientNom;
-    const u = this.demo.users().find((x) => x.id === this.patientId());
-    return u ? (u.prenom ? `${u.prenom} ${u.nom}` : u.nom) : 'Dossier patient';
+    if (this.auth.isDemoMode()) {
+      const u = this.demo.users().find((x) => x.id === pid);
+      return u ? (u.prenom ? `${u.prenom} ${u.nom}` : u.nom) : 'Dossier patient';
+    }
+    if (!this.isMedecin() && !this.isAdmin() && this.auth.currentUser()?.id === pid) {
+      return this.auth.displayName();
+    }
+    return pid > 0 ? `Patient #${pid}` : 'Dossier patient';
   });
 
   constructor() {
@@ -754,9 +761,10 @@ export class Dossier implements OnDestroy {
             this.uploadProgress.set(Math.round((event.loaded / event.total) * 100));
           } else if (event.type === HttpEventType.Response && event.body) {
             this.uploading.set(false);
-            this.fichiers.update((list) => [event.body!, ...list]);
-            this.notifications.success(`Fichier « ${event.body.nomFichier} » téléversé dans GridFS.`);
+            const uploadedName = event.body.nomFichier;
             this.closeUploadModal();
+            this.notifications.success(`Fichier « ${uploadedName} » téléversé dans GridFS.`);
+            this.refreshFromApi(true);
           }
         },
         error: (err) => {
@@ -810,13 +818,14 @@ export class Dossier implements OnDestroy {
     }
     const v = this.docForm.getRawValue();
     const editing = this.editingDoc();
+    const fichierVal = v.fichier?.trim() ?? '';
     const payload: DocumentMedical = {
       patientId: editing?.patientId ?? this.patientId(),
       type: v.type,
       titre: v.titre.trim(),
-      auteurId: editing?.auteurId ?? (this.auth.currentUser()?.id ?? 201),
+      auteurId: editing?.auteurId ?? this.auth.currentUser()?.id ?? undefined,
       date: v.date,
-      fichier: v.fichier?.trim() || undefined,
+      fichier: editing ? fichierVal : (fichierVal || undefined),
     };
 
     if (editing?.id) {
@@ -834,11 +843,13 @@ export class Dossier implements OnDestroy {
             this.notifications.error(err.error?.message || 'Erreur lors de la mise à jour du document.');
           },
         });
-      } else {
+      } else if (this.auth.isDemoMode()) {
         const localUpdated: DocumentMedical = { ...payload, id: editing.id };
         this.documents.update((l) => l.map((d) => (d.id === editing.id ? localUpdated : d)));
         this.closeDocModal();
         this.notifications.info('Document mis à jour localement (mode démonstration).');
+      } else {
+        this.notifications.error('Service Dossier médical inaccessible via l’API Gateway.');
       }
       return;
     }
@@ -857,11 +868,13 @@ export class Dossier implements OnDestroy {
           this.notifications.error(err.error?.message || 'Erreur lors de la création du document.');
         },
       });
-    } else {
+    } else if (this.auth.isDemoMode()) {
       const localDoc: DocumentMedical = { ...payload, id: `doc-demo-${Date.now()}` };
       this.documents.update((l) => [localDoc, ...l]);
       this.closeDocModal();
       this.notifications.info('Document ajouté localement (mode démonstration).');
+    } else {
+      this.notifications.error('Service Dossier médical inaccessible via l’API Gateway.');
     }
   }
 
@@ -873,7 +886,11 @@ export class Dossier implements OnDestroy {
       return;
     }
     if (!this.apiLive()) {
-      this.notifications.warning('Fichier introuvable en mode démonstration.');
+      this.notifications.warning(
+        this.auth.isDemoMode()
+          ? 'Fichier introuvable en mode démonstration.'
+          : 'Service Dossier médical inaccessible via l’API Gateway.'
+      );
       return;
     }
     this.dossierApi.getFichierMetadata(fichierId).subscribe({
@@ -893,7 +910,7 @@ export class Dossier implements OnDestroy {
       this.previewTarget.set({ file: f, safeUrl: null, rawUrl: null });
       return;
     }
-    this.dossierApi.downloadFichier(f.id).subscribe({
+    this.dossierApi.previewFichier(f.id).subscribe({
       next: (blob) => {
         const rawUrl = URL.createObjectURL(blob);
         const safeUrl = this.sanitizer.bypassSecurityTrustResourceUrl(rawUrl);
@@ -940,15 +957,18 @@ export class Dossier implements OnDestroy {
         this.dossierApi.deleteFichier(target.id).subscribe({
           next: () => {
             this.fichiers.update((l) => l.filter((x) => x.id !== target.id));
+            this.documents.update((l) => l.map((d) => (d.fichier === target.id ? { ...d, fichier: null } : d)));
             this.notifications.success('Fichier supprimé de GridFS.');
           },
           error: (err) => {
             this.notifications.error(err.error?.message || 'Erreur lors de la suppression du fichier.');
           },
         });
-      } else {
+      } else if (this.auth.isDemoMode()) {
         this.fichiers.update((l) => l.filter((x) => x.id !== target.id));
         this.notifications.info('Fichier retiré de la vue de démonstration.');
+      } else {
+        this.notifications.error('Service Dossier médical inaccessible via l’API Gateway.');
       }
     } else {
       if (this.apiLive()) {
@@ -961,9 +981,11 @@ export class Dossier implements OnDestroy {
             this.notifications.error(err.error?.message || 'Erreur lors de la suppression du document.');
           },
         });
-      } else {
+      } else if (this.auth.isDemoMode()) {
         this.documents.update((l) => l.filter((x) => x.id !== target.id));
         this.notifications.info('Document retiré de la vue de démonstration.');
+      } else {
+        this.notifications.error('Service Dossier médical inaccessible via l’API Gateway.');
       }
     }
     this.deleteTarget.set(null);

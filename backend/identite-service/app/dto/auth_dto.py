@@ -105,6 +105,7 @@ class UserResponse(BaseModel):
     bioProfessionnelle: Optional[str] = None
     horairesConsultation: Optional[str] = None
     statut: str = "ACTIF"
+    keycloakSub: Optional[str] = None
     roles: List[str]
 
     class Config:

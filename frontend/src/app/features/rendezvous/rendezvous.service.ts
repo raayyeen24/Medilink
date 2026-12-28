@@ -63,6 +63,10 @@ export class RendezvousService {
     return this.api.patch<RendezVous>(`${API_ENDPOINTS.rendezvous.base}/${id}/terminer`, {});
   }
 
+  annuler(id: string): Observable<RendezVous> {
+    return this.api.patch<RendezVous>(API_ENDPOINTS.rendezvous.annuler(id), {});
+  }
+
   cancel(id: string): Observable<void> {
     return this.api.delete<void>(`${API_ENDPOINTS.rendezvous.base}/${id}`);
   }

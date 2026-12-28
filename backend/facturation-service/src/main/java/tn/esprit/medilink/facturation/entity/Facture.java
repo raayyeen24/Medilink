@@ -46,6 +46,9 @@ public class Facture {
     private String consultationId;
 
     @Column(length = 64)
+    private String rendezVousId;
+
+    @Column(length = 64)
     private String tarifId;
 
     @Column(length = 150)

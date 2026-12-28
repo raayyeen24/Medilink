@@ -9,6 +9,7 @@ import {
 } from '../../shared/models';
 import { API_ENDPOINTS, ROLE_LABELS, STORAGE_KEYS } from '../constants';
 import { ApiService } from './api.service';
+import { KeycloakService } from './keycloak.service';
 
 const DEMO_USERS: Record<UserRole, User> = {
   PATIENT: {
@@ -48,6 +49,7 @@ const DEMO_USERS: Record<UserRole, User> = {
 @Injectable({ providedIn: 'root' })
 export class AuthService {
   private readonly api = inject(ApiService);
+  private readonly keycloak = inject(KeycloakService);
 
   private readonly _currentUser = signal<User | null>(null);
   private readonly _isDemoMode = signal<boolean>(false);
@@ -101,13 +103,13 @@ export class AuthService {
     if (token) {
       const payload = this.decodeJwt(token);
       if (payload && (!payload['exp'] || (payload['exp'] as number) * 1000 > Date.now())) {
-        const roles = Array.isArray(payload['roles'])
-          ? (payload['roles'] as UserRole[])
-          : (['PATIENT'] as UserRole[]);
+        const roles = this.extractRoles(payload);
+        const numericId = Number(payload['sub']);
         this._currentUser.set({
-          id: Number(payload['sub'] ?? 0),
-          nom: String(payload['email'] ?? 'Utilisateur').split('@')[0],
-          email: String(payload['email'] ?? ''),
+          id: Number.isFinite(numericId) ? numericId : 0,
+          nom: String(payload['family_name'] || payload['email'] || payload['preferred_username'] || 'Utilisateur').split('@')[0],
+          prenom: payload['given_name'] ? String(payload['given_name']) : undefined,
+          email: String(payload['email'] || payload['preferred_username'] || ''),
           roles,
         });
         this._isDemoMode.set(false);
@@ -127,9 +129,7 @@ export class AuthService {
         this.writeStorage(STORAGE_KEYS.token, res.access_token);
         this._isDemoMode.set(false);
         const decoded = this.decodeJwt(res.access_token);
-        const roles = Array.isArray(decoded?.['roles'])
-          ? (decoded['roles'] as UserRole[])
-          : (['PATIENT'] as UserRole[]);
+        const roles = decoded ? this.extractRoles(decoded) : [];
         this._currentUser.set({
           id: Number(decoded?.['sub'] ?? 0),
           nom: payload.email.split('@')[0],
@@ -180,11 +180,56 @@ export class AuthService {
     this.enterDemoMode(role);
   }
 
+  /** Démarre l'authentification centralisée Keycloak (OAuth2 Authorization Code + PKCE) */
+  loginWithKeycloak(redirectPath = '/dashboard'): Promise<void> {
+    return this.keycloak.login(redirectPath);
+  }
+
+  /** Traite le callback OAuth2 Keycloak (?code=...&state=...) */
+  async completeKeycloakCallback(): Promise<string | null> {
+    const result = await this.keycloak.handleCallbackIfPresent();
+    if (!result) return null;
+    const decoded = this.decodeJwt(result.token);
+    if (decoded) {
+      const numericId = Number(decoded['sub']);
+      this._currentUser.set({
+        id: Number.isFinite(numericId) ? numericId : 0,
+        nom: String(decoded['family_name'] || decoded['email'] || decoded['preferred_username'] || 'Utilisateur').split('@')[0],
+        prenom: decoded['given_name'] ? String(decoded['given_name']) : undefined,
+        email: String(decoded['email'] || decoded['preferred_username'] || ''),
+        roles: this.extractRoles(decoded),
+      });
+    }
+    this._isDemoMode.set(false);
+    await new Promise<void>((resolve) => {
+      this.fetchProfile().subscribe({ next: () => resolve(), error: () => resolve() });
+    });
+    return result.redirectPath;
+  }
+
   logout(): void {
+    const hadKeycloak = this.keycloak.hasKeycloakSession();
     this.removeStorage(STORAGE_KEYS.token);
     this.removeStorage(STORAGE_KEYS.demoRole);
     this._currentUser.set(null);
     this._isDemoMode.set(false);
+    if (hadKeycloak) {
+      this.keycloak.logout(true);
+    }
+  }
+
+  private extractRoles(payload: Record<string, unknown>): UserRole[] {
+    const realmAccess = payload['realm_access'] as { roles?: string[] } | undefined;
+    const raw = Array.isArray(realmAccess?.roles)
+      ? realmAccess.roles
+      : Array.isArray(payload['roles'])
+        ? (payload['roles'] as string[])
+        : [];
+    const allowed: UserRole[] = ['PATIENT', 'MEDECIN', 'ADMIN'];
+    const matched = raw
+      .map((r) => String(r).toUpperCase() as UserRole)
+      .filter((r) => allowed.includes(r));
+    return matched.length ? Array.from(new Set(matched)) : [];
   }
 
   hasRole(allowedRoles: UserRole[]): boolean {

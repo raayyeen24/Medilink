@@ -20,11 +20,23 @@ public class DocumentService {
     public DocumentMedical ajouter(DocumentMedical d) {
         d.setId(null);
         if (d.getDate() == null) d.setDate(LocalDate.now());
+        if (d.getFichier() != null && d.getFichier().isBlank()) d.setFichier(null);
         return repository.save(d);
+    }
+
+    public List<DocumentMedical> listerTous() {
+        return repository.findAll();
     }
 
     public List<DocumentMedical> parPatient(Long patientId) {
         return repository.findByPatientId(patientId);
+    }
+
+    public List<DocumentMedical> parPatients(List<Long> patientIds) {
+        if (patientIds == null || patientIds.isEmpty()) {
+            return List.of();
+        }
+        return repository.findByPatientIdIn(patientIds);
     }
 
     public DocumentMedical trouver(String id) {
@@ -34,9 +46,18 @@ public class DocumentService {
 
     public DocumentMedical modifier(String id, DocumentMedical d) {
         DocumentMedical ancien = trouver(id);
-        d.setId(id);
-        if (d.getDate() == null) d.setDate(ancien.getDate());
-        return repository.save(d);
+        ancien.setType(d.getType());
+        ancien.setTitre(d.getTitre());
+        if (d.getDate() != null) {
+            ancien.setDate(d.getDate());
+        }
+        if (d.getAuteurId() != null) {
+            ancien.setAuteurId(d.getAuteurId());
+        }
+        if (d.getFichier() != null) {
+            ancien.setFichier(d.getFichier().isBlank() ? null : d.getFichier().trim());
+        }
+        return repository.save(ancien);
     }
 
     public void supprimer(String id) {

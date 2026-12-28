@@ -1,10 +1,14 @@
-import { Component, computed, inject } from '@angular/core';
+import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { AuthService } from '../../../core/services/auth.service';
 import { DemoDataService } from '../../../core/services/demo-data.service';
 import { Icon } from '../../../shared/components/icon/icon';
 import { PageHeader } from '../../../shared/components/page-header/page-header';
 import { StatCard } from '../../../shared/components/stat-card/stat-card';
 import { StatusBadge } from '../../../shared/components/status-badge/status-badge';
+import { RendezVous, User } from '../../../shared/models';
+import { IdentiteService } from '../../identite/identite.service';
+import { RendezvousService } from '../../rendezvous/rendezvous.service';
 
 @Component({
   selector: 'app-admin-dashboard',
@@ -27,8 +31,8 @@ import { StatusBadge } from '../../../shared/components/status-badge/status-badg
     <div class="grid grid-4 mb-4">
       <app-stat-card label="Utilisateurs" [value]="usersCount()" icon="users" tone="navy" trend="+8%" hint="tous rôles confondus" />
       <app-stat-card label="Patients" [value]="patientsCount()" icon="heart" tone="turquoise" trend="+14%" hint="inscrits actifs" />
-      <app-stat-card label="Praticiens" [value]="praticiensCount()" icon="stethoscope" tone="violet" hint="répartis sur 3 cabinets" />
-      <app-stat-card label="Rendez-vous" [value]="rdvCount()" icon="calendar" tone="success" trend="+19%" hint="volume global démo" />
+      <app-stat-card label="Praticiens" [value]="praticiensCount()" icon="stethoscope" tone="violet" hint="comptes médicaux" />
+      <app-stat-card label="Rendez-vous" [value]="rdvCount()" icon="calendar" tone="success" [hint]="auth.isDemoMode() ? 'volume global démo' : 'données temps réel'" />
     </div>
 
     <div class="grid grid-asymmetric mb-4">
@@ -139,21 +143,40 @@ import { StatusBadge } from '../../../shared/components/status-badge/status-badg
     @media (max-width: 720px) { .metrics-split { grid-template-columns: 1fr; } }
   `,
 })
-export class AdminDashboard {
+export class AdminDashboard implements OnInit {
+  readonly auth = inject(AuthService);
+  private readonly identiteApi = inject(IdentiteService);
+  private readonly rdvApi = inject(RendezvousService);
   private readonly demo = inject(DemoDataService);
 
+  private readonly realUsers = signal<User[]>([]);
+  private readonly realRdv = signal<RendezVous[]>([]);
+
   readonly moduleActivity = [
-    { label: 'Dossier médical (API GridFS prête)', pct: 95, color: '#12B8B0' },
-    { label: 'Identité (FastAPI sur origin/develop)', pct: 72, color: '#7767E8' },
-    { label: 'Rendez-vous (UI prête, API en attente)', pct: 45, color: '#10264B' },
-    { label: 'Facturation & Cabinet (UI prête)', pct: 40, color: '#2F80ED' },
+    { label: 'Dossier médical (MongoDB + GridFS)', pct: 100, color: '#12B8B0' },
+    { label: 'Identité (FastAPI + PostgreSQL)', pct: 100, color: '#7767E8' },
+    { label: 'Rendez-vous & Disponibilités', pct: 100, color: '#10264B' },
+    { label: 'Facturation & Cabinets (Eureka)', pct: 100, color: '#2F80ED' },
   ];
 
-  readonly usersCount = computed(() => this.demo.users().length);
-  readonly patientsCount = computed(() => this.demo.users().filter((u) => u.roles.includes('PATIENT')).length);
-  readonly praticiensCount = computed(() => this.demo.users().filter((u) => u.roles.includes('MEDECIN')).length);
-  readonly adminsCount = computed(() => this.demo.users().filter((u) => u.roles.includes('ADMIN')).length);
-  readonly rdvCount = computed(() => this.demo.rendezvous().length);
+  private readonly effectiveUsers = computed(() =>
+    this.auth.isDemoMode() ? this.demo.users() : this.realUsers()
+  );
+
+  readonly usersCount = computed(() => this.effectiveUsers().length);
+  readonly patientsCount = computed(() => this.effectiveUsers().filter((u) => u.roles.includes('PATIENT')).length);
+  readonly praticiensCount = computed(() => this.effectiveUsers().filter((u) => u.roles.includes('MEDECIN')).length);
+  readonly adminsCount = computed(() => this.effectiveUsers().filter((u) => u.roles.includes('ADMIN')).length);
+  readonly rdvCount = computed(() =>
+    this.auth.isDemoMode() ? this.demo.rendezvous().length : this.realRdv().length
+  );
   readonly logs = this.demo.activityLogs;
   readonly services = this.demo.servicesStatus;
+
+  ngOnInit(): void {
+    if (!this.auth.isDemoMode()) {
+      this.identiteApi.listUsers().subscribe({ next: (u) => this.realUsers.set(u), error: () => {} });
+      this.rdvApi.list().subscribe({ next: (r) => this.realRdv.set(r), error: () => {} });
+    }
+  }
 }

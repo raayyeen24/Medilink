@@ -11,6 +11,7 @@ import tn.esprit.medilink.rendezvous.dto.ConsultationDtos.ConsultationUpdateRequ
 import tn.esprit.medilink.rendezvous.entity.Consultation;
 import tn.esprit.medilink.rendezvous.entity.RendezVous;
 import tn.esprit.medilink.rendezvous.entity.StatutRendezVous;
+import tn.esprit.medilink.rendezvous.messaging.RendezVousEventPublisher;
 import tn.esprit.medilink.rendezvous.repository.ConsultationRepository;
 import tn.esprit.medilink.rendezvous.repository.RendezVousRepository;
 
@@ -24,15 +25,24 @@ public class ConsultationService {
     private final ConsultationRepository repository;
     private final RendezVousRepository rdvRepository;
     private final NotificationService notificationService;
+    private final RendezVousEventPublisher eventPublisher;
 
     public List<Consultation> listForUser(JwtUserPrincipal principal, Long patientId) {
         List<Consultation> list;
         if (principal.isAdmin()) {
             list = repository.findAllByOrderByDateConsultationDescCreatedAtDesc();
         } else if (principal.isMedecin()) {
+            if (principal.userId() == null) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Identité praticien non résolue.");
+            }
             list = repository.findByPraticienIdOrderByDateConsultationDescCreatedAtDesc(principal.userId());
-        } else {
+        } else if (principal.isPatient()) {
+            if (principal.userId() == null) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Identité patient non résolue.");
+            }
             list = repository.findByPatientIdOrderByDateConsultationDescCreatedAtDesc(principal.userId());
+        } else {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Rôle utilisateur non autorisé pour consulter les consultations.");
         }
         if (patientId != null && (principal.isAdmin() || principal.isMedecin())) {
             return list.stream().filter(c -> patientId.equals(c.getPatientId())).toList();
@@ -43,9 +53,9 @@ public class ConsultationService {
     public Consultation getById(String id, JwtUserPrincipal principal) {
         Consultation c = repository.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Consultation introuvable : " + id));
-        if (!principal.isAdmin()
-                && !principal.userId().equals(c.getPraticienId())
-                && !principal.userId().equals(c.getPatientId())) {
+        boolean isOwnerMedecin = principal.isMedecin() && principal.userId() != null && principal.userId().equals(c.getPraticienId());
+        boolean isOwnerPatient = principal.isPatient() && principal.userId() != null && principal.userId().equals(c.getPatientId());
+        if (!principal.isAdmin() && !isOwnerMedecin && !isOwnerPatient) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Accès refusé à cette consultation.");
         }
         return c;
@@ -115,6 +125,7 @@ public class ConsultationService {
                 saved.getPraticienNom() + " a enregistré votre consultation du " + saved.getDateConsultation() + ".",
                 saved.getRendezVousId()
         );
+        eventPublisher.enqueueConsultationCompleted(saved);
 
         return saved;
     }

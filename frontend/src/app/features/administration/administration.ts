@@ -1,9 +1,12 @@
 import { HttpClient, HttpHeaders } from '@angular/common/http';
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { environment } from '../../../environments/environment';
+import { AuthService } from '../../core/services/auth.service';
 import { DemoDataService } from '../../core/services/demo-data.service';
 import { NotificationService } from '../../core/services/notification.service';
+import { CabinetService } from '../cabinets/cabinets.service';
+import { IdentiteService } from '../identite/identite.service';
 import { Icon } from '../../shared/components/icon/icon';
 import { PageHeader } from '../../shared/components/page-header/page-header';
 import { StatCard } from '../../shared/components/stat-card/stat-card';
@@ -121,8 +124,11 @@ import { ServiceStatus } from '../../shared/models';
     .flex-1 { flex: 1; }
   `,
 })
-export class Administration {
+export class Administration implements OnInit {
   private readonly http = inject(HttpClient);
+  private readonly auth = inject(AuthService);
+  private readonly identiteApi = inject(IdentiteService);
+  private readonly cabinetApi = inject(CabinetService);
   private readonly demo = inject(DemoDataService);
   private readonly notifications = inject(NotificationService);
 
@@ -130,8 +136,22 @@ export class Administration {
   readonly checking = signal(false);
   readonly services = this.demo.servicesStatus;
   readonly logs = this.demo.activityLogs;
-  readonly usersCount = computed(() => this.demo.users().length);
-  readonly cabinetsCount = computed(() => this.demo.cabinets().length);
+  readonly realUsersCount = signal(0);
+  readonly realCabinetsCount = signal(0);
+  readonly usersCount = computed(() =>
+    this.auth.isDemoMode() ? this.demo.users().length : this.realUsersCount()
+  );
+  readonly cabinetsCount = computed(() =>
+    this.auth.isDemoMode() ? this.demo.cabinets().length : this.realCabinetsCount()
+  );
+
+  ngOnInit(): void {
+    if (!this.auth.isDemoMode()) {
+      this.identiteApi.listUsers().subscribe({ next: (u) => this.realUsersCount.set(u.length), error: () => {} });
+      this.cabinetApi.list().subscribe({ next: (c) => this.realCabinetsCount.set(c.length), error: () => {} });
+      this.checkPings();
+    }
+  }
 
   readonly roleMatrix = [
     { module: 'Dashboard', patient: true, medecin: true, admin: true },
@@ -151,19 +171,26 @@ export class Administration {
       { cle: 'rendezvous', path: '/rendezvous/ping' },
       { cle: 'facturation', path: '/factures/ping' },
       { cle: 'cabinet', path: '/cabinets/ping' },
-      { cle: 'dossier', path: '/fichiers' },
+      { cle: 'dossier', path: '/documents/ping' },
     ];
 
     let done = 0;
+    let reachableCount = 0;
     probes.forEach((p) => {
       this.http.get(`${this.apiUrl}${p.path}`, { headers, responseType: 'text' }).subscribe({
         next: () => {
-          this.setStatus(p.cle, p.cle === 'dossier' ? 'OPERATIONNEL' : 'PING_OK');
-          if (++done === probes.length) this.finishCheck();
+          reachableCount++;
+          this.setStatus(p.cle, 'OPERATIONNEL');
+          this.setStatus('gateway', 'OPERATIONNEL');
+          this.setStatus('eureka', 'OPERATIONNEL');
+          if (++done === probes.length) this.finishCheck(reachableCount);
         },
         error: () => {
           this.setStatus(p.cle, 'INDISPONIBLE');
-          if (++done === probes.length) this.finishCheck();
+          if (++done === probes.length) {
+            if (reachableCount === 0) this.setStatus('gateway', 'INDISPONIBLE');
+            this.finishCheck(reachableCount);
+          }
         },
       });
     });
@@ -175,8 +202,11 @@ export class Administration {
     );
   }
 
-  private finishCheck(): void {
+  private finishCheck(reachableCount: number): void {
     this.checking.set(false);
-    this.notifications.info('Vérification des endpoints Gateway terminée.', 'Supervision');
+    this.notifications.info(
+      `Vérification Gateway terminée (${reachableCount}/5 services joignables).`,
+      'Supervision'
+    );
   }
 }

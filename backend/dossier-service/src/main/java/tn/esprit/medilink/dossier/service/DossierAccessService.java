@@ -1,13 +1,11 @@
 package tn.esprit.medilink.dossier.service;
 
+import feign.FeignException;
 import jakarta.servlet.http.HttpServletRequest;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.core.ParameterizedTypeReference;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import org.springframework.web.client.RestClient;
 import org.springframework.web.server.ResponseStatusException;
+import tn.esprit.medilink.dossier.client.RendezVousFeignClient;
 import tn.esprit.medilink.dossier.config.JwtAuthFilter;
 import tn.esprit.medilink.dossier.config.JwtUserPrincipal;
 
@@ -18,12 +16,10 @@ import java.util.Map;
 @Service
 public class DossierAccessService {
 
-    private final String rendezvousServiceUrl;
+    private final RendezVousFeignClient rendezVousFeignClient;
 
-    public DossierAccessService(
-            @Value("${medilink.rendezvous-service-url:http://localhost:8082}") String rendezvousServiceUrl
-    ) {
-        this.rendezvousServiceUrl = rendezvousServiceUrl;
+    public DossierAccessService(RendezVousFeignClient rendezVousFeignClient) {
+        this.rendezVousFeignClient = rendezVousFeignClient;
     }
 
     public JwtUserPrincipal assertCanAccessPatient(HttpServletRequest request, Long patientId) {
@@ -34,15 +30,26 @@ public class DossierAccessService {
         if (principal.isAdmin()) {
             return principal;
         }
+        if (principal.userId() == null) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Identité utilisateur MediLink non résolue."
+            );
+        }
         if (principal.isMedecin()) {
-            String authHeader = request.getHeader(HttpHeaders.AUTHORIZATION);
-            if (!checkPractitionerAuthorization(authHeader, patientId)) {
+            if (!checkPractitionerAuthorization(patientId)) {
                 throw new ResponseStatusException(
                         HttpStatus.FORBIDDEN,
                         "Accès au dossier médical refusé : aucune consultation confirmée ou terminée avec le patient #" + patientId + "."
                 );
             }
             return principal;
+        }
+        if (!principal.isPatient()) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Accès refusé : rôle utilisateur non autorisé pour ce dossier médical."
+            );
         }
         if (!principal.userId().equals(patientId)) {
             throw new ResponseStatusException(
@@ -54,15 +61,13 @@ public class DossierAccessService {
     }
 
     public List<Long> getAuthorizedPatientIdsForMedecin(HttpServletRequest request) {
-        String authHeader = request.getHeader(HttpHeaders.AUTHORIZATION);
         try {
-            RestClient client = RestClient.create(rendezvousServiceUrl);
-            List<Long> ids = client.get()
-                    .uri("/api/rendezvous/mes-patient-ids?onlyAuthorized=true")
-                    .header(HttpHeaders.AUTHORIZATION, authHeader != null ? authHeader : "")
-                    .retrieve()
-                    .body(new ParameterizedTypeReference<>() {});
+            List<Long> ids = rendezVousFeignClient.getMesPatientIds(true);
             return ids != null ? ids : Collections.emptyList();
+        } catch (FeignException.Unauthorized e) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Jeton refusé par rendezvous-service.");
+        } catch (FeignException.Forbidden e) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Accès refusé par rendezvous-service.");
         } catch (Exception ex) {
             throw new ResponseStatusException(
                     HttpStatus.SERVICE_UNAVAILABLE,
@@ -71,16 +76,14 @@ public class DossierAccessService {
         }
     }
 
-    @SuppressWarnings("unchecked")
-    private boolean checkPractitionerAuthorization(String authHeader, Long patientId) {
+    private boolean checkPractitionerAuthorization(Long patientId) {
         try {
-            RestClient client = RestClient.create(rendezvousServiceUrl);
-            Map<String, Object> resp = client.get()
-                    .uri("/api/rendezvous/autorisation?patientId={patientId}", patientId)
-                    .header(HttpHeaders.AUTHORIZATION, authHeader != null ? authHeader : "")
-                    .retrieve()
-                    .body(Map.class);
+            Map<String, Object> resp = rendezVousFeignClient.checkAutorisation(patientId);
             return resp != null && Boolean.TRUE.equals(resp.get("authorized"));
+        } catch (FeignException.Unauthorized e) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Jeton refusé par rendezvous-service.");
+        } catch (FeignException.Forbidden e) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Accès refusé par rendezvous-service.");
         } catch (ResponseStatusException e) {
             throw e;
         } catch (Exception ex) {

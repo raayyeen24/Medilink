@@ -12,6 +12,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
 import tn.esprit.medilink.dossier.config.JwtAuthFilter;
 import tn.esprit.medilink.dossier.config.JwtUserPrincipal;
 import tn.esprit.medilink.dossier.dto.FichierResponseDto;
@@ -56,17 +57,29 @@ public class FichierController {
 
     @GetMapping("/{id}/download")
     public ResponseEntity<Resource> telecharger(@PathVariable("id") String id, HttpServletRequest httpRequest) throws IOException {
+        return buildFileResponse(id, httpRequest, false);
+    }
+
+    @GetMapping("/{id}/preview")
+    public ResponseEntity<Resource> previsualiser(@PathVariable("id") String id, HttpServletRequest httpRequest) throws IOException {
+        return buildFileResponse(id, httpRequest, true);
+    }
+
+    private ResponseEntity<Resource> buildFileResponse(String id, HttpServletRequest httpRequest, boolean inline) throws IOException {
         FichierResponseDto meta = fichierService.trouverMetadata(id);
         accessService.assertCanAccessPatient(httpRequest, meta.getPatientId());
 
         GridFsResource resource = fichierService.telecharger(id);
         String contentType = resource.getContentType();
+        if (contentType == null || contentType.isBlank()) {
+            contentType = meta.getContentType();
+        }
         MediaType mediaType = (contentType != null && !contentType.isBlank())
                 ? MediaType.parseMediaType(contentType)
                 : MediaType.APPLICATION_OCTET_STREAM;
 
         String filename = resource.getFilename() != null ? resource.getFilename() : "fichier";
-        ContentDisposition disposition = ContentDisposition.attachment()
+        ContentDisposition disposition = (inline ? ContentDisposition.inline() : ContentDisposition.attachment())
                 .filename(filename, StandardCharsets.UTF_8)
                 .build();
 
@@ -94,6 +107,12 @@ public class FichierController {
             return fichierService.lister(null).stream()
                     .filter(f -> f.getPatientId() != null && allowed.contains(f.getPatientId()))
                     .toList();
+        }
+        if (!principal.isPatient() || principal.userId() == null) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Accès refusé : rôle utilisateur non autorisé pour consulter ces fichiers."
+            );
         }
         return fichierService.lister(principal.userId());
     }

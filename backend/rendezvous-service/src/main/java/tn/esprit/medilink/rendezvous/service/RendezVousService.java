@@ -5,6 +5,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.server.ResponseStatusException;
 import tn.esprit.medilink.rendezvous.config.JwtUserPrincipal;
@@ -15,6 +16,8 @@ import tn.esprit.medilink.rendezvous.dto.RendezVousUpdateRequest;
 import tn.esprit.medilink.rendezvous.entity.RendezVous;
 import tn.esprit.medilink.rendezvous.entity.StatutRendezVous;
 import tn.esprit.medilink.rendezvous.entity.TypeConsultation;
+import tn.esprit.medilink.rendezvous.config.RabbitMqConfig;
+import tn.esprit.medilink.rendezvous.messaging.RendezVousEventPublisher;
 import tn.esprit.medilink.rendezvous.repository.RendezVousRepository;
 
 import java.time.LocalDate;
@@ -32,6 +35,7 @@ public class RendezVousService {
     private final RendezVousRepository repository;
     private final DisponibiliteService disponibiliteService;
     private final NotificationService notificationService;
+    private final RendezVousEventPublisher eventPublisher;
 
     @Value("${medilink.identite-service-url:http://localhost:8081}")
     private String identiteServiceUrl;
@@ -44,12 +48,20 @@ public class RendezVousService {
             StatutRendezVous statut
     ) {
         List<RendezVous> base;
-        if (principal.isMedecin() && !principal.isAdmin()) {
+        if (principal.isAdmin()) {
+            base = repository.findAllByOrderByDateDescHeureDesc();
+        } else if (principal.isMedecin()) {
+            if (principal.userId() == null) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Identité praticien non résolue.");
+            }
             base = repository.findByPraticienIdOrderByDateDescHeureDesc(principal.userId());
-        } else if (principal.isPatient() && !principal.isAdmin()) {
+        } else if (principal.isPatient()) {
+            if (principal.userId() == null) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Identité patient non résolue.");
+            }
             base = repository.findByPatientIdOrderByDateDescHeureDesc(principal.userId());
         } else {
-            base = repository.findAllByOrderByDateDescHeureDesc();
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Rôle utilisateur non autorisé pour consulter les rendez-vous.");
         }
 
         return base.stream()
@@ -66,6 +78,25 @@ public class RendezVousService {
                 .filter(r -> date == null || date.equals(r.getDate()))
                 .filter(r -> statut == null || statut == r.getStatut())
                 .toList();
+    }
+
+    public List<RendezVous> listByPatient(Long patientId, JwtUserPrincipal principal) {
+        if (!principal.isAdmin() && !principal.isMedecin()) {
+            if (!principal.isPatient() || principal.userId() == null || !principal.userId().equals(patientId)) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Accès refusé aux rendez-vous d'un autre patient.");
+            }
+        }
+        return listForUser(principal, patientId, null, null, null);
+    }
+
+    public List<RendezVous> listByPraticien(Long praticienId, JwtUserPrincipal principal) {
+        if (!principal.isAdmin() && !principal.isMedecin() && !principal.isPatient()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Rôle utilisateur non autorisé.");
+        }
+        if (principal.isMedecin() && !principal.isAdmin() && (principal.userId() == null || !principal.userId().equals(praticienId))) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Accès refusé au planning d'un autre praticien.");
+        }
+        return listForUser(principal, null, praticienId, null, null);
     }
 
     public RendezVous getByIdForUser(String id, JwtUserPrincipal principal) {
@@ -100,16 +131,23 @@ public class RendezVousService {
             );
         }
 
+        if (!principal.isAdmin() && !principal.isMedecin() && !principal.isPatient()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Rôle utilisateur non autorisé pour réserver un rendez-vous.");
+        }
+
         Long effectivePatientId = (principal.isPatient() && !principal.isAdmin())
                 ? principal.userId()
                 : req.patientId();
 
+        if (effectivePatientId == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Identifiant patient requis.");
+        }
         if (effectivePatientId.equals(req.praticienId())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Le patient et le praticien doivent être distincts.");
         }
 
-        verifyUserExistsIfReachable(effectivePatientId, "Patient");
-        verifyUserExistsIfReachable(req.praticienId(), "Médecin");
+        verifyUserExistsIfReachable(effectivePatientId, "Patient", false);
+        verifyUserExistsIfReachable(req.praticienId(), "Médecin", true);
 
         int duree = req.dureeMinutes() != null ? req.dureeMinutes() : 30;
         disponibiliteService.assertBookingAllowedBySchedule(req.praticienId(), req.date(), req.heure(), duree);
@@ -149,6 +187,7 @@ public class RendezVousService {
                 saved.getPatientNom() + " souhaite consulter le " + saved.getDate() + " à " + saved.getHeure() + ".",
                 saved.getId()
         );
+        eventPublisher.enqueueRendezVousEvent("RendezVousCreatedEvent", RabbitMqConfig.RK_RDV_CREATED, saved);
 
         return saved;
     }
@@ -157,6 +196,14 @@ public class RendezVousService {
     public RendezVous update(String id, RendezVousUpdateRequest req, JwtUserPrincipal principal) {
         RendezVous existing = getById(id);
         assertCanView(existing, principal);
+
+        if (!principal.isAdmin()
+                && (existing.getStatut() == StatutRendezVous.TERMINE || existing.getStatut() == StatutRendezVous.REFUSE)) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Un rendez-vous " + existing.getStatut() + " ne peut plus être modifié."
+            );
+        }
 
         if (principal.isPatient() && !principal.isAdmin() && req.statut() != null
                 && req.statut() != StatutRendezVous.ANNULE && req.statut() != existing.getStatut()) {
@@ -193,7 +240,7 @@ public class RendezVousService {
         RendezVous saved = repository.save(existing);
 
         if (oldStatut != targetStatut && targetStatut == StatutRendezVous.ANNULE) {
-            Long recipient = principal.userId().equals(existing.getPatientId())
+            Long recipient = (principal.userId() != null && principal.userId().equals(existing.getPatientId()))
                     ? existing.getPraticienId()
                     : existing.getPatientId();
             notificationService.notify(
@@ -218,6 +265,7 @@ public class RendezVousService {
                 rdv.getPraticienNom() + " a accepté votre rendez-vous du " + rdv.getDate() + " à " + rdv.getHeure() + ".",
                 rdv.getId()
         );
+        eventPublisher.enqueueRendezVousEvent("RendezVousAcceptedEvent", RabbitMqConfig.RK_RDV_ACCEPTED, rdv);
         return rdv;
     }
 
@@ -231,6 +279,7 @@ public class RendezVousService {
                 rdv.getPraticienNom() + " a refusé votre demande de rendez-vous du " + rdv.getDate() + " à " + rdv.getHeure() + ".",
                 rdv.getId()
         );
+        eventPublisher.enqueueRendezVousEvent("RendezVousRejectedEvent", RabbitMqConfig.RK_RDV_REJECTED, rdv);
         return rdv;
     }
 
@@ -246,6 +295,34 @@ public class RendezVousService {
         }
         existing.setStatut(StatutRendezVous.TERMINE);
         return repository.save(existing);
+    }
+
+    @Transactional
+    public RendezVous annuler(String id, JwtUserPrincipal principal) {
+        RendezVous existing = getById(id);
+        assertCanView(existing, principal);
+        if (existing.getStatut() == StatutRendezVous.ANNULE
+                || existing.getStatut() == StatutRendezVous.REFUSE
+                || existing.getStatut() == StatutRendezVous.TERMINE) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Impossible d'annuler un rendez-vous déjà " + existing.getStatut() + "."
+            );
+        }
+        existing.setStatut(StatutRendezVous.ANNULE);
+        RendezVous saved = repository.save(existing);
+        Long recipient = (principal.userId() != null && principal.userId().equals(existing.getPatientId()))
+                ? existing.getPraticienId()
+                : existing.getPatientId();
+        notificationService.notify(
+                recipient,
+                "warning",
+                "Rendez-vous annulé",
+                "Le rendez-vous " + saved.getId() + " prévu le " + saved.getDate() + " à " + saved.getHeure() + " a été annulé.",
+                saved.getId()
+        );
+        eventPublisher.enqueueRendezVousEvent("RendezVousCancelledEvent", RabbitMqConfig.RK_RDV_CANCELLED, saved);
+        return saved;
     }
 
     private RendezVous changerDecision(String id, StatutRendezVous nouveauStatut, JwtUserPrincipal principal) {
@@ -265,6 +342,14 @@ public class RendezVousService {
     public void delete(String id, JwtUserPrincipal principal) {
         RendezVous existing = getById(id);
         assertCanView(existing, principal);
+
+        if (!principal.isAdmin()
+                && (existing.getStatut() == StatutRendezVous.TERMINE || existing.getStatut() == StatutRendezVous.REFUSE)) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Un rendez-vous " + existing.getStatut() + " ne peut plus être modifié."
+            );
+        }
         repository.delete(existing);
     }
 
@@ -328,7 +413,12 @@ public class RendezVousService {
         if (!principal.isMedecin() && !principal.isAdmin()) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Accès réservé aux praticiens.");
         }
-        List<RendezVous> list = repository.findByPraticienIdOrderByDateDescHeureDesc(principal.userId());
+        if (!principal.isAdmin() && principal.userId() == null) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Identité praticien non résolue.");
+        }
+        List<RendezVous> list = principal.isAdmin()
+                ? repository.findAllByOrderByDateDescHeureDesc()
+                : repository.findByPraticienIdOrderByDateDescHeureDesc(principal.userId());
         return list.stream()
                 .filter(r -> !onlyAuthorized || DOSSIER_AUTHORIZED_STATUTS.contains(r.getStatut()))
                 .map(RendezVous::getPatientId)
@@ -338,18 +428,21 @@ public class RendezVousService {
 
     public boolean isDossierAuthorized(JwtUserPrincipal principal, Long patientId) {
         if (principal.isAdmin()) return true;
+        if (principal.userId() == null) return false;
         if (principal.isMedecin()) {
             return repository.existsByPraticienIdAndPatientIdAndStatutIn(
                     principal.userId(), patientId, DOSSIER_AUTHORIZED_STATUTS
             );
         }
-        return principal.userId().equals(patientId);
+        return principal.isPatient() && principal.userId().equals(patientId);
     }
 
     private void assertCanView(RendezVous rdv, JwtUserPrincipal principal) {
         if (principal.isAdmin()) return;
-        if (principal.isMedecin() && principal.userId().equals(rdv.getPraticienId())) return;
-        if (principal.userId().equals(rdv.getPatientId())) return;
+        if (principal.userId() != null) {
+            if (principal.isMedecin() && principal.userId().equals(rdv.getPraticienId())) return;
+            if (principal.isPatient() && principal.userId().equals(rdv.getPatientId())) return;
+        }
         throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Vous n'êtes pas autorisé à accéder à ce rendez-vous.");
     }
 
@@ -361,7 +454,7 @@ public class RendezVousService {
                     "Seul un praticien autorisé peut effectuer cette action."
             );
         }
-        if (!principal.userId().equals(rdv.getPraticienId())) {
+        if (principal.userId() == null || !principal.userId().equals(rdv.getPraticienId())) {
             throw new ResponseStatusException(
                     HttpStatus.FORBIDDEN,
                     "Vous ne pouvez pas traiter le rendez-vous d'un autre praticien."
@@ -405,9 +498,16 @@ public class RendezVousService {
     }
 
     @SuppressWarnings("unchecked")
-    private void verifyUserExistsIfReachable(Long userId, String label) {
+    private void verifyUserExistsIfReachable(Long userId, String label, boolean mustBeMedecin) {
         try {
             RestClient client = RestClient.create(identiteServiceUrl);
+            if (mustBeMedecin) {
+                client.get()
+                        .uri("/api/users/medecins/{id}", userId)
+                        .retrieve()
+                        .toBodilessEntity();
+                return;
+            }
             Map<String, Object> resp = client.get()
                     .uri("/api/users/{id}/exists", userId)
                     .retrieve()
@@ -418,6 +518,11 @@ public class RendezVousService {
                         label + " introuvable (ID " + userId + ")."
                 );
             }
+        } catch (HttpClientErrorException.NotFound e) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    label + " introuvable (ID " + userId + ")."
+            );
         } catch (ResponseStatusException e) {
             throw e;
         } catch (Exception ignored) {

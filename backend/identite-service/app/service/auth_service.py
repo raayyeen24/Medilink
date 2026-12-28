@@ -33,6 +33,7 @@ def to_user_response(user: Utilisateur) -> UserResponse:
         bioProfessionnelle=user.bio_professionnelle,
         horairesConsultation=user.horaires_consultation,
         statut=user.statut or "ACTIF",
+        keycloakSub=user.keycloak_sub,
         roles=[r.nom.value for r in user.roles],
     )
 
@@ -69,7 +70,8 @@ def register_user(db: Session, data: RegisterRequest) -> UserResponse:
     if user_repository.get_by_email(db, data.email):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Email déjà utilisé.")
 
-    role_enums = data.roles if data.roles else [RoleEnum.PATIENT]
+    raw_roles = data.roles if data.roles else [RoleEnum.PATIENT]
+    role_enums = list(dict.fromkeys(raw_roles))
     if RoleEnum.ADMIN in role_enums:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -201,6 +203,50 @@ def admin_update_user(db: Session, user_id: int, data: AdminUserUpdateRequest) -
     db.commit()
     db.refresh(user)
     return to_user_response(user)
+
+
+def sync_keycloak_user(db: Session, payload: dict) -> Utilisateur:
+    from app.config.security import extract_realm_roles
+
+    kc_sub = str(payload.get("sub", "")).strip()
+    if not kc_sub:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Claim 'sub' absent du jeton Keycloak.")
+
+    existing = user_repository.get_by_keycloak_sub(db, kc_sub)
+    if existing:
+        return existing
+
+    email = (payload.get("email") or "").strip().lower()
+    if email:
+        by_email = user_repository.get_by_email(db, email)
+        if by_email:
+            if not by_email.keycloak_sub:
+                by_email.keycloak_sub = kc_sub
+                db.commit()
+                db.refresh(by_email)
+            return by_email
+
+    role_names = extract_realm_roles(payload)
+    role_enums = [RoleEnum(r) for r in role_names] if role_names else [RoleEnum.PATIENT]
+    roles = [user_repository.get_or_create_role(db, r) for r in role_enums]
+
+    nom = (payload.get("family_name") or payload.get("preferred_username") or "Utilisateur").strip()
+    prenom = (payload.get("given_name") or "").strip() or None
+    effective_email = email or f"{kc_sub}@medilink.local"
+
+    user = Utilisateur(
+        nom=nom,
+        prenom=prenom,
+        email=effective_email,
+        mot_de_passe_hash="!KEYCLOAK_MANAGED!",
+        statut="ACTIF",
+        keycloak_sub=kc_sub,
+        roles=roles,
+    )
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return user
 
 
 def admin_delete_user(db: Session, user_id: int, actor_id: int) -> None:

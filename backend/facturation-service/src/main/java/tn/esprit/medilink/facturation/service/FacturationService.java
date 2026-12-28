@@ -1,21 +1,25 @@
 package tn.esprit.medilink.facturation.service;
 
+import feign.FeignException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import tn.esprit.medilink.facturation.client.RendezVousFeignClient;
 import tn.esprit.medilink.facturation.config.JwtUserPrincipal;
 import tn.esprit.medilink.facturation.entity.Facture;
 import tn.esprit.medilink.facturation.entity.LigneFacture;
 import tn.esprit.medilink.facturation.entity.Paiement;
 import tn.esprit.medilink.facturation.entity.TarifPraticien;
+import tn.esprit.medilink.facturation.messaging.FactureEventPublisher;
 import tn.esprit.medilink.facturation.repository.FactureRepository;
 import tn.esprit.medilink.facturation.repository.PaiementRepository;
 import tn.esprit.medilink.facturation.repository.TarifPraticienRepository;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -26,6 +30,8 @@ public class FacturationService {
     private final FactureRepository factureRepository;
     private final PaiementRepository paiementRepository;
     private final TarifPraticienRepository tarifRepository;
+    private final FactureEventPublisher factureEventPublisher;
+    private final RendezVousFeignClient rendezVousFeignClient;
 
     public List<Facture> listFactures(JwtUserPrincipal principal, Long patientId, String statut) {
         List<Facture> base;
@@ -34,12 +40,19 @@ public class FacturationService {
                     ? factureRepository.findByPatientIdOrderByDateEmissionDesc(patientId)
                     : factureRepository.findAllByOrderByDateEmissionDesc();
         } else if (principal.isMedecin()) {
-            base = factureRepository.findAllByOrderByDateEmissionDesc().stream()
-                    .filter(f -> principal.userId().equals(f.getPraticienId()))
+            if (principal.userId() == null) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Identité praticien non résolue.");
+            }
+            base = factureRepository.findByPraticienIdOrderByDateEmissionDesc(principal.userId()).stream()
                     .filter(f -> patientId == null || patientId.equals(f.getPatientId()))
                     .toList();
-        } else {
+        } else if (principal.isPatient()) {
+            if (principal.userId() == null) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Identité patient non résolue.");
+            }
             base = factureRepository.findByPatientIdOrderByDateEmissionDesc(principal.userId());
+        } else {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Rôle utilisateur non autorisé pour consulter les factures.");
         }
 
         if (statut == null || statut.isBlank()) {
@@ -75,13 +88,22 @@ public class FacturationService {
         } else {
             facture.setConsultationId(null);
         }
+        if (facture.getRendezVousId() != null && !facture.getRendezVousId().isBlank()) {
+            String rdvId = facture.getRendezVousId().trim();
+            validateRendezVousAccess(rdvId, facture);
+            facture.setRendezVousId(rdvId);
+        } else {
+            facture.setRendezVousId(null);
+        }
         facture.setId(null);
-        if (principal.isMedecin()) {
+        if (principal.isMedecin() && !principal.isAdmin()) {
             facture.setPraticienId(principal.userId());
         }
         applyTarifIfPresent(facture, principal);
         recalculateTotals(facture);
-        return factureRepository.save(facture);
+        Facture saved = factureRepository.save(facture);
+        factureEventPublisher.publishFactureCreated(saved);
+        return saved;
     }
 
     @Transactional
@@ -102,6 +124,7 @@ public class FacturationService {
         if (payload.getCabinetNom() != null) existing.setCabinetNom(payload.getCabinetNom().trim());
         if (payload.getDescription() != null) existing.setDescription(payload.getDescription().trim());
         if (payload.getConsultationId() != null) existing.setConsultationId(payload.getConsultationId().trim());
+        if (payload.getRendezVousId() != null) existing.setRendezVousId(payload.getRendezVousId().trim());
         if (payload.getTarifId() != null) existing.setTarifId(payload.getTarifId().trim());
         if (payload.getDateEmission() != null) existing.setDateEmission(payload.getDateEmission());
         if (payload.getDateEcheance() != null) existing.setDateEcheance(payload.getDateEcheance());
@@ -179,9 +202,38 @@ public class FacturationService {
 
     private void assertCanView(Facture facture, JwtUserPrincipal principal) {
         if (principal.isAdmin()) return;
-        if (principal.isMedecin() && principal.userId().equals(facture.getPraticienId())) return;
-        if (principal.userId().equals(facture.getPatientId())) return;
+        if (principal.userId() != null) {
+            if (principal.isMedecin() && principal.userId().equals(facture.getPraticienId())) return;
+            if (principal.isPatient() && principal.userId().equals(facture.getPatientId())) return;
+        }
         throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Accès refusé à cette facture.");
+    }
+
+    private void validateRendezVousAccess(String rendezVousId, Facture facture) {
+        try {
+            Map<String, Object> rdv = rendezVousFeignClient.getRendezVousById(rendezVousId);
+            if (rdv != null && rdv.get("patientId") instanceof Number rdvPatientId
+                    && facture.getPatientId() != null
+                    && !facture.getPatientId().equals(rdvPatientId.longValue())) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Le patient de la facture ne correspond pas au rendez-vous #" + rendezVousId + "."
+                );
+            }
+        } catch (FeignException.NotFound e) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Rendez-vous introuvable : " + rendezVousId);
+        } catch (FeignException.Forbidden e) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Vous n'êtes pas autorisé à facturer ce rendez-vous.");
+        } catch (FeignException.Unauthorized e) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Jeton refusé par rendezvous-service.");
+        } catch (ResponseStatusException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new ResponseStatusException(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    "Impossible de vérifier le rendez-vous auprès de rendezvous-service."
+            );
+        }
     }
 
     private void applyTarifIfPresent(Facture facture, JwtUserPrincipal principal) {

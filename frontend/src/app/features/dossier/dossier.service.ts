@@ -15,6 +15,14 @@ export class DossierService {
   private readonly api = inject(ApiService);
 
   // ---- Documents médicaux (/api/documents) ----
+  getDocuments(patientId?: number, silent = false): Observable<DocumentMedical[]> {
+    return this.api.get<DocumentMedical[]>(
+      API_ENDPOINTS.dossier.documents,
+      patientId ? { patientId } : undefined,
+      silent
+    );
+  }
+
   getDocumentsByPatient(patientId: number, silent = false): Observable<DocumentMedical[]> {
     return this.api.get<DocumentMedical[]>(API_ENDPOINTS.dossier.documentsByPatient(patientId), undefined, silent);
   }
@@ -68,6 +76,10 @@ export class DossierService {
 
   downloadFichier(id: string): Observable<Blob> {
     return this.api.getBlob(API_ENDPOINTS.dossier.fichierDownload(id));
+  }
+
+  previewFichier(id: string): Observable<Blob> {
+    return this.api.getBlob(API_ENDPOINTS.dossier.fichierPreview(id));
   }
 
   deleteFichier(id: string): Observable<void> {

@@ -41,5 +41,6 @@ class Utilisateur(Base):
     bio_professionnelle = Column(Text, nullable=True)
     horaires_consultation = Column(String, nullable=True)
     statut = Column(String, nullable=False, default="ACTIF", server_default="ACTIF")
+    keycloak_sub = Column(String, unique=True, index=True, nullable=True)
 
     roles = relationship("Role", secondary=utilisateur_roles, lazy="joined")

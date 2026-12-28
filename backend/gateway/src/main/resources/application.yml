@@ -1,12 +1,27 @@
 server:
   port: 8080
+  error:
+    include-message: always
+
 spring:
   application:
     name: gateway
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${KEYCLOAK_ISSUER_URI:http://localhost:8086/realms/medilink}
+          jwk-set-uri: ${KEYCLOAK_JWK_SET_URI:http://localhost:8086/realms/medilink/protocol/openid-connect/certs}
   cloud:
     gateway:
       server:
         webflux:
+          discovery:
+            locator:
+              enabled: false
+          httpclient:
+            connect-timeout: 5000
+            response-timeout: 30s
           default-filters:
             - DedupeResponseHeader=Access-Control-Allow-Origin Access-Control-Allow-Credentials Access-Control-Allow-Methods Access-Control-Allow-Headers Vary, RETAIN_FIRST
           globalcors:
@@ -24,26 +39,55 @@ spring:
                   - DELETE
                   - OPTIONS
                 allowedHeaders: "*"
+                exposedHeaders:
+                  - Content-Disposition
                 allowCredentials: true
                 maxAge: 3600
           routes:
+            # identite-service est un microservice FastAPI/Python : route HTTP explicite conservée pour fiabilité maximale
             - id: identite
               uri: ${IDENTITE_SERVICE_URL:http://localhost:8081}
               predicates:
                 - Path=/api/auth/**,/api/users/**,/api/utilisateurs/**
             - id: rendezvous
-              uri: ${RENDEZVOUS_SERVICE_URL:http://localhost:8082}
+              uri: ${RENDEZVOUS_SERVICE_URI:lb://RENDEZVOUS-SERVICE}
               predicates:
                 - Path=/api/rendezvous/**,/api/praticiens/**,/api/disponibilites/**,/api/notifications/**,/api/consultations/**
             - id: facturation
-              uri: ${FACTURATION_SERVICE_URL:http://localhost:8083}
+              uri: ${FACTURATION_SERVICE_URI:lb://FACTURATION-SERVICE}
               predicates:
                 - Path=/api/factures/**,/api/paiements/**,/api/tarifs/**
             - id: cabinet
-              uri: ${CABINET_SERVICE_URL:http://localhost:8084}
+              uri: ${CABINET_SERVICE_URI:lb://CABINET-SERVICE}
               predicates:
                 - Path=/api/cabinets/**,/api/locaux/**
             - id: dossier
-              uri: ${DOSSIER_SERVICE_URL:http://localhost:8085}
+              uri: ${DOSSIER_SERVICE_URI:lb://DOSSIER-SERVICE}
               predicates:
                 - Path=/api/documents/**,/api/fichiers/**
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_URI:http://localhost:8761/eureka/}
+    register-with-eureka: true
+    fetch-registry: true
+  instance:
+    prefer-ip-address: true
+    instance-id: ${spring.application.name}:${server.port}
+    health-check-url-path: /actuator/health
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,gateway
+  endpoint:
+    health:
+      show-details: when_authorized
+
+medilink:
+  jwt:
+    secret: ${JWT_SECRET:change-moi-avec-la-meme-cle-que-la-gateway-medilink}
+  security:
+    legacy-hs256-enabled: ${LEGACY_HS256_ENABLED:true}

@@ -24,6 +24,9 @@ export const API_ENDPOINTS = {
   rendezvous: {
     base: '/rendezvous',
     ping: '/rendezvous/ping',
+    byPatient: (id: number) => `/rendezvous/patient/${id}`,
+    byPraticien: (id: number) => `/rendezvous/praticien/${id}`,
+    annuler: (id: string) => `/rendezvous/${id}/annuler`,
     creneauxOccupes: '/rendezvous/creneaux-occupes',
     mesPatients: '/rendezvous/mes-patients',
     autorisation: '/rendezvous/autorisation',
@@ -46,12 +49,14 @@ export const API_ENDPOINTS = {
   },
   dossier: {
     documents: '/documents',
+    documentsPing: '/documents/ping',
     documentsByPatient: (patientId: number) => `/documents/patient/${patientId}`,
     documentById: (id: string) => `/documents/${id}`,
     fichiers: '/fichiers',
     fichierUpload: '/fichiers/upload',
     fichierById: (id: string) => `/fichiers/${id}`,
     fichierDownload: (id: string) => `/fichiers/${id}/download`,
+    fichierPreview: (id: string) => `/fichiers/${id}/preview`,
   },
   facturation: {
     factures: '/factures',

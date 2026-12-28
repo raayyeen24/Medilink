@@ -108,6 +108,10 @@ import { UserRole } from '../../../shared/models';
             </button>
           </form>
 
+          <button type="button" class="btn btn-secondary btn-lg w-full mt-2" (click)="loginKeycloak()">
+            Connexion sécurisée Keycloak (SSO)
+          </button>
+
           <p class="auth-switch">
             Pas encore de compte ?
             <a routerLink="/auth/register" class="fw-600">Créer un compte</a>
@@ -201,6 +205,29 @@ export class Login {
     password: ['', [Validators.required, Validators.minLength(4)]],
     rememberMe: [!!this.getSavedEmail()],
   });
+
+  constructor() {
+    this.handleKeycloakReturn();
+  }
+
+  private async handleKeycloakReturn(): Promise<void> {
+    try {
+      const redirect = await this.auth.completeKeycloakCallback();
+      if (redirect) {
+        this.notifications.success('Connexion Keycloak réussie.');
+        this.notifications.refreshInbox();
+        const target = this.auth.activeRole() === 'MEDECIN' ? '/praticien/dashboard' : redirect;
+        this.router.navigateByUrl(target);
+      }
+    } catch {
+      this.errorMsg.set("Échec de l'échange de jeton Keycloak. Vérifiez que le serveur Keycloak (port 8086) est actif.");
+    }
+  }
+
+  loginKeycloak(): void {
+    const returnUrl = this.route.snapshot.queryParamMap.get('returnUrl') || '/dashboard';
+    this.auth.loginWithKeycloak(returnUrl);
+  }
 
   invalid(field: 'email' | 'password'): boolean {
     const ctrl = this.form.controls[field];

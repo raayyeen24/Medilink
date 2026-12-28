@@ -33,7 +33,7 @@ import { StatusBadge } from '../../../shared/components/status-badge/status-badg
     </div>
 
     <div class="grid grid-4 mb-4">
-      <app-stat-card label="Mes rendez-vous" [value]="myRdv().length" icon="calendar" tone="turquoise" hint="Dont 2 à venir" />
+      <app-stat-card label="Mes rendez-vous" [value]="myRdv().length" icon="calendar" tone="turquoise" [hint]="upcomingCount() + ' à venir'" />
       <app-stat-card label="Prochain RDV" [value]="nextRdv()?.date || 'Aucun'" icon="clock" tone="violet" [hint]="nextRdv() ? nextRdv()!.heure + ' · ' + nextRdv()!.praticienNom : ''" />
       <app-stat-card label="Documents médicaux" [value]="myDocs().length" icon="file-text" tone="navy" hint="Stockés sur GridFS" />
       <app-stat-card label="Factures en attente" [value]="pendingTotal() + ' DT'" icon="receipt" tone="warning" [hint]="pendingCount() + ' facture(s) à régler'" />
@@ -220,6 +220,9 @@ export class PatientDashboard implements OnInit {
       });
     }
   }
+  readonly upcomingCount = computed(() =>
+    this.myRdv().filter((r) => r.statut === 'CONFIRME' || r.statut === 'EN_ATTENTE').length
+  );
   readonly nextRdv = computed(() =>
     this.myRdv().find((r) => r.statut === 'CONFIRME' || r.statut === 'EN_ATTENTE') ?? null
   );
@@ -234,11 +237,11 @@ export class PatientDashboard implements OnInit {
       : this.realFactures()
   );
   readonly pendingCount = computed(() =>
-    this.myFactures().filter((f) => f.statut === 'EN_ATTENTE' || f.statut === 'EN_RETARD').length
+    this.myFactures().filter((f) => f.statut === 'EN_ATTENTE' || f.statut === 'NON_PAYEE' || f.statut === 'EN_RETARD').length
   );
   readonly pendingTotal = computed(() =>
     this.myFactures()
-      .filter((f) => f.statut === 'EN_ATTENTE' || f.statut === 'EN_RETARD')
+      .filter((f) => f.statut === 'EN_ATTENTE' || f.statut === 'NON_PAYEE' || f.statut === 'EN_RETARD')
       .reduce((acc, f) => acc + f.montantTTC, 0)
       .toFixed(0)
   );

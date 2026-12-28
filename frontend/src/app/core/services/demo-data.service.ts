@@ -177,34 +177,39 @@ export class DemoDataService {
 
   readonly servicesStatus = signal<ServiceStatus[]>([
     {
-      nom: 'API Gateway', cle: 'gateway', port: 8080, technologie: 'Spring Cloud Gateway', base: 'Aucune',
-      statutApi: 'NON_TESTE', endpoints: ['/api/auth/**', '/api/utilisateurs/**', '/api/rendezvous/**', '/api/documents/**', '/api/fichiers/**', '/api/factures/**', '/api/cabinets/**'],
-      note: 'Point d’entrée unique du frontend Angular.',
+      nom: 'Eureka Server', cle: 'eureka', port: 8761, technologie: 'Spring Cloud Netflix Eureka', base: 'Registre en mémoire',
+      statutApi: 'NON_TESTE', endpoints: ['/eureka/**', '/actuator/health'],
+      note: 'Découverte dynamique des microservices Spring Boot.',
     },
     {
-      nom: 'Identité', cle: 'identite', port: 8081, technologie: 'FastAPI (origin/develop) / Spring Boot (local)', base: 'identite_db (PostgreSQL)',
-      statutApi: 'PING_OK', endpoints: ['POST /api/auth/register', 'POST /api/auth/login', 'GET /api/users/me', 'GET /api/users/{id}/exists'],
-      note: 'Vérifier la route Gateway /api/users/** lors de la fusion de origin/develop.',
+      nom: 'API Gateway', cle: 'gateway', port: 8080, technologie: 'Spring Cloud Gateway WebFlux', base: 'Aucune',
+      statutApi: 'NON_TESTE', endpoints: ['/api/auth/**', '/api/users/**', '/api/rendezvous/**', '/api/documents/**', '/api/fichiers/**', '/api/factures/**', '/api/cabinets/**'],
+      note: 'Point d’entrée unique du frontend Angular avec routage lb:// Eureka.',
     },
     {
-      nom: 'Rendez-vous', cle: 'rendezvous', port: 8082, technologie: 'Spring Boot', base: 'rendezvous_db (PostgreSQL)',
-      statutApi: 'PING_OK', endpoints: ['GET /api/rendezvous/ping'],
-      note: 'Endpoints métier CRUD en attente d’implémentation Backend.',
+      nom: 'Identité', cle: 'identite', port: 8081, technologie: 'FastAPI (Python 3.11 / Docker)', base: 'identite_db (PostgreSQL)',
+      statutApi: 'NON_TESTE', endpoints: ['POST /api/auth/register', 'POST /api/auth/login', 'GET /api/users/me', 'GET /api/users/medecins'],
+      note: 'Route HTTP explicite dans la Gateway.',
     },
     {
-      nom: 'Facturation', cle: 'facturation', port: 8083, technologie: 'Spring Boot', base: 'facturation_db (PostgreSQL)',
-      statutApi: 'PING_OK', endpoints: ['GET /api/factures/ping'],
-      note: 'Endpoints factures et paiements en attente d’implémentation Backend.',
+      nom: 'Rendez-vous', cle: 'rendezvous', port: 8082, technologie: 'Spring Boot + Eureka Client', base: 'rendezvous_db (PostgreSQL)',
+      statutApi: 'NON_TESTE', endpoints: ['/api/rendezvous/**', '/api/disponibilites/**', '/api/consultations/**', '/api/notifications/**'],
+      note: 'Enregistré sous RENDEZVOUS-SERVICE.',
     },
     {
-      nom: 'Cabinet', cle: 'cabinet', port: 8084, technologie: 'Spring Boot', base: 'cabinet_db (PostgreSQL)',
-      statutApi: 'PING_OK', endpoints: ['GET /api/cabinets/ping'],
-      note: 'Endpoints cabinets et locaux en attente d’implémentation Backend.',
+      nom: 'Facturation', cle: 'facturation', port: 8083, technologie: 'Spring Boot + Eureka Client', base: 'facturation_db (PostgreSQL)',
+      statutApi: 'NON_TESTE', endpoints: ['/api/factures/**', '/api/paiements/**', '/api/tarifs/**'],
+      note: 'Enregistré sous FACTURATION-SERVICE.',
     },
     {
-      nom: 'Dossier médical', cle: 'dossier', port: 8085, technologie: 'Spring Boot + MongoDB GridFS', base: 'dossiers_db (MongoDB)',
-      statutApi: 'OPERATIONNEL', endpoints: ['GET/POST/PUT/DELETE /api/documents', 'POST /api/fichiers/upload', 'GET /api/fichiers', 'GET /api/fichiers/{id}/download', 'DELETE /api/fichiers/{id}'],
-      note: 'Microservice le plus complet actuellement (CRUD documents + upload GridFS).',
+      nom: 'Cabinet', cle: 'cabinet', port: 8084, technologie: 'Spring Boot + Eureka Client', base: 'cabinet_db (PostgreSQL)',
+      statutApi: 'NON_TESTE', endpoints: ['/api/cabinets/**'],
+      note: 'Enregistré sous CABINET-SERVICE.',
+    },
+    {
+      nom: 'Dossier médical', cle: 'dossier', port: 8085, technologie: 'Spring Boot + MongoDB GridFS + Eureka', base: 'dossiers_db (MongoDB)',
+      statutApi: 'NON_TESTE', endpoints: ['/api/documents/**', '/api/fichiers/**'],
+      note: 'Enregistré sous DOSSIER-SERVICE (bucket fichiers_medicaux).',
     },
   ]);
 

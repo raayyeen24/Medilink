@@ -1,0 +1,70 @@
+{
+  "realm": "medilink",
+  "displayName": "MediLink",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": true,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "resetPasswordAllowed": true,
+  "editUsernameAllowed": false,
+  "accessTokenLifespan": 3600,
+  "ssoSessionIdleTimeout": 1800,
+  "ssoSessionMaxLifespan": 36000,
+  "roles": {
+    "realm": [
+      {
+        "name": "PATIENT",
+        "description": "Patient MediLink (acces uniquement a ses propres donnees)"
+      },
+      {
+        "name": "MEDECIN",
+        "description": "Praticien MediLink (rendez-vous, tarifs, dossiers autorises)"
+      },
+      {
+        "name": "ADMIN",
+        "description": "Administrateur plateforme MediLink"
+      }
+    ]
+  },
+  "defaultRole": {
+    "name": "PATIENT",
+    "composite": false,
+    "clientRole": false
+  },
+  "clients": [
+    {
+      "clientId": "medilink-frontend",
+      "name": "MediLink Angular Frontend",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": false,
+      "protocol": "openid-connect",
+      "rootUrl": "http://localhost:4200",
+      "baseUrl": "http://localhost:4200",
+      "redirectUris": [
+        "http://localhost:4200/*",
+        "http://127.0.0.1:4200/*"
+      ],
+      "webOrigins": [
+        "http://localhost:4200",
+        "http://127.0.0.1:4200"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:4200/*##http://127.0.0.1:4200/*"
+      }
+    },
+    {
+      "clientId": "medilink-gateway",
+      "name": "MediLink API Gateway",
+      "enabled": true,
+      "bearerOnly": true,
+      "publicClient": false,
+      "protocol": "openid-connect"
+    }
+  ]
+}
